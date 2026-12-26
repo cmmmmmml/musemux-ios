@@ -1,0 +1,73 @@
+name: Build MuseMux iOS IPA
+
+permissions:
+  contents: write
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Verify sources
+        run: |
+          ls -lh MuseMux
+          test -f MuseMux/MuseMuxApp.swift
+          test -f MuseMux/Resources/muse_bridge.js
+          test -f MuseMux/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+
+      - name: Archive (unsigned)
+        run: |
+          xcodebuild archive \
+            -project MuseMux.xcodeproj \
+            -scheme MuseMux \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/MuseMux.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
+
+      - name: Verify bundle contents
+        run: |
+          APP="$RUNNER_TEMP/MuseMux.xcarchive/Products/Applications/MuseMux.app"
+          test -f "$APP/MuseMux"
+          test -f "$APP/muse_bridge.js"
+          ls -lh "$APP" | head -30
+
+      - name: Package IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$RUNNER_TEMP/MuseMux.xcarchive/Products/Applications/MuseMux.app" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qry MuseMux.ipa Payload
+          ls -lh MuseMux.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MuseMux-ipa
+          path: ${{ runner.temp }}/MuseMux.ipa
+          if-no-files-found: error
+
+      - name: Save IPA into repo dist/ (backup download)
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p dist
+          cp "$RUNNER_TEMP/MuseMux.ipa" dist/MuseMux.ipa
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist/MuseMux.ipa
+          git commit -m "build: add unsigned MuseMux IPA [skip ci]" || true
+          git push || true
