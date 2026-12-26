@@ -140,7 +140,7 @@ struct ThreadRow: View {
                         .font(.headline)
                         .foregroundColor(Theme.text)
                         .lineLimit(1)
-                    Text("\(thread.memberKeys.count) 位成员 · \(thread.mode == "relay" ? "接力模式" : "并行模式")")
+                    Text("\(thread.memberKeys.count) 位成员 · \(modeName(thread.mode))")
                         .font(.caption2)
                         .foregroundColor(Theme.sub)
                 }
@@ -179,6 +179,12 @@ struct ThreadRow: View {
         }
         return key
     }
+
+    private func modeName(_ mode: String) -> String {
+        if mode == "relay" { return "接力模式" }
+        if mode == "commander" { return "指挥官模式" }
+        return "并行模式"
+    }
 }
 
 struct NewGroupSheet: View {
@@ -213,9 +219,10 @@ struct NewGroupSheet: View {
                             Picker("调度模式", selection: $mode) {
                                 Text("并行").tag("parallel")
                                 Text("接力").tag("relay")
+                                Text("指挥官").tag("commander")
                             }
                             .pickerStyle(.segmented)
-                            Text(mode == "relay" ? "按成员顺序依次回答，后一位会看到前一位的回答。" : "所有成员同时收到同一个问题，各自回答。")
+                            Text(mode == "relay" ? "按成员顺序依次回答，后一位会看到前一位的回答。" : (mode == "commander" ? "所有成员先并行回答，再由第一位成员综合汇总出最终结论。" : "所有成员同时收到同一个问题，各自回答。"))
                                 .font(.caption2)
                                 .foregroundColor(Theme.sub)
                         }
@@ -638,7 +645,16 @@ struct ChatScreen: View {
         .navigationTitle(thread?.title ?? "对话")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if let t = thread, t.isGroup {
+                    Button {
+                        store.continueDiscussion(threadId: threadId)
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .foregroundColor(Theme.accent2)
+                    }
+                    .accessibilityLabel("续议一轮")
+                }
                 Button(role: .destructive) {
                     showDeleteConfirm = true
                 } label: {
@@ -656,6 +672,18 @@ struct ChatScreen: View {
         }
     }
 
+    private func quotaUsed(for key: String) -> Int? {
+        guard key.hasPrefix("muse:") else { return nil }
+        let id = String(key.dropFirst(5))
+        return store.state.accounts.first(where: { $0.id == id })?.quotaUsed
+    }
+
+    private func modeShort(_ mode: String) -> String {
+        if mode == "relay" { return "接力" }
+        if mode == "commander" { return "指挥官" }
+        return "并行"
+    }
+
     private func memberBar(_ t: ChatThread) -> some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
@@ -669,16 +697,22 @@ struct ChatScreen: View {
                                 Text(store.memberLabel(key))
                                     .font(.caption.weight(.medium))
                                     .foregroundColor(Theme.text)
+                                if let used = quotaUsed(for: key) {
+                                    Text("\(used)%")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(used >= 90 ? Theme.red : Theme.sub)
+                                }
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
-                            .background(Theme.card)
+                            .background((quotaUsed(for: key) ?? 0) >= 90 ? Theme.red.opacity(0.16) : Theme.card)
                             .clipShape(Capsule())
+                            .overlay(Capsule().stroke((quotaUsed(for: key) ?? 0) >= 90 ? Theme.red.opacity(0.45) : Theme.stroke, lineWidth: 1))
                         }
                     }
                 }
                 if t.isGroup {
-                    Text(t.mode == "relay" ? "接力" : "并行")
+                    Text(modeShort(t.mode))
                         .font(.caption2.weight(.semibold))
                         .foregroundColor(Theme.accent2)
                         .padding(.horizontal, 8)
@@ -688,7 +722,7 @@ struct ChatScreen: View {
                 }
             }
             if t.isGroup && t.mode != "relay" {
-                Text("Muse 账号走页面 DOM 通道，API 成员走原生网络请求")
+                Text("Muse 账号走页面 DOM 通道，API 成员走原生流式请求；标红账号额度 ≥90%")
                     .font(.caption2)
                     .foregroundColor(Theme.sub)
                     .frame(maxWidth: .infinity, alignment: .leading)

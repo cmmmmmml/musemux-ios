@@ -157,6 +157,14 @@ final class MuseContainer: NSObject, ObservableObject, WKNavigationDelegate, WKU
         }
     }
 
+    func extractTranscript(completion: @escaping (String) -> Void) {
+        let js = "(function(){ try { return (typeof window.__museExtractTranscript === 'function') ? window.__museExtractTranscript() : ''; } catch(e){ return ''; } })()"
+        webView.evaluateJavaScript(js) { res, _ in
+            let text = (res as? String) ?? ""
+            DispatchQueue.main.async { completion(text) }
+        }
+    }
+
     private func applyQuota(_ obj: [String: Any]) {
         guard let used = numberToInt(obj["usedPercent"] ?? obj["used_percent"]) else { return }
         let rem = numberToInt(obj["remainingPercent"] ?? obj["remaining_percent"]) ?? max(0, 100 - used)
@@ -347,7 +355,7 @@ final class MuseContainer: NSObject, ObservableObject, WKNavigationDelegate, WKU
                 throw StoreError("该账号尚未登录 Muse，请先打开账号完成登录")
             }
             if snap.ready { break }
-            try? await Task.sleep(nanoseconds: 800_000_000)
+            try? await Task.sleep(nanoseconds: 450_000_000)
         }
         if !snap.ready {
             if authState == "logged_out" {
@@ -370,7 +378,7 @@ final class MuseContainer: NSObject, ObservableObject, WKNavigationDelegate, WKU
         var lastTranscript = baseline
         var stable = 0
         while Date().timeIntervalSince(start) < timeout {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
             let s = await snapshot()
             if authState == "logged_out" { throw StoreError("登录已过期，请打开账号重新登录") }
             if s.busy {

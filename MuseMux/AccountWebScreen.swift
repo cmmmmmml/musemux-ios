@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UIKit
 
 struct MuseWebView: UIViewRepresentable {
     let webView: WKWebView
@@ -165,11 +166,33 @@ struct AccountWebBody: View {
             Image(systemName: "lock.shield.fill")
                 .font(.caption2)
                 .foregroundColor(Theme.green)
-            Text("独立数据容器 \(accountId.prefix(8))… · Cookie 不互通 · 不要把验证码发给别人")
+            Text("独立容器 \(accountId.prefix(8))… · Cookie 不互通")
                 .font(.caption2)
                 .foregroundColor(Theme.sub)
                 .lineLimit(1)
             Spacer()
+            Button {
+                container.extractTranscript { text in
+                    let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if clean.isEmpty {
+                        store.showToast("没有读取到最近的对话内容")
+                    } else {
+                        UIPasteboard.general.string = clean
+                        store.showToast("已复制最近对话（\(clean.count) 字），可用于上下文交接")
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "doc.on.doc")
+                    Text("复制最近对话")
+                }
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Theme.accent.opacity(0.16))
+                .foregroundColor(Theme.accent2)
+                .clipShape(Capsule())
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)

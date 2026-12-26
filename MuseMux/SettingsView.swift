@@ -82,7 +82,7 @@ struct SettingsView: View {
                 Text("MuseMux for iOS")
                     .font(.headline)
                     .foregroundColor(Theme.text)
-                Text("版本 1.0.0 · 原生 SwiftUI · 多账号独立容器")
+                Text("版本 1.1.0 · 原生 SwiftUI · 多账号独立容器")
                     .font(.caption)
                     .foregroundColor(Theme.sub)
                 Text("界面与数据完全本地化，离线可查看账号、额度和聊天记录")
