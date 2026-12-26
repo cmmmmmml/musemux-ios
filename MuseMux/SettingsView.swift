@@ -5,31 +5,38 @@ struct SettingsView: View {
     @State private var showExport = false
     @State private var showClearConfirm = false
 
-    private var museURL: Binding<String> {
+    private var defaultBaseURL: Binding<String> {
         Binding(
-            get: { store.state.settings.museURL },
-            set: { store.state.settings.museURL = $0 }
+            get: { store.state.settings.defaultBaseURL },
+            set: { store.state.settings.defaultBaseURL = $0 }
         )
     }
 
-    private var autoApprove: Binding<Bool> {
+    private var defaultModel: Binding<String> {
         Binding(
-            get: { store.state.settings.autoApprove },
-            set: { store.state.settings.autoApprove = $0 }
+            get: { store.state.settings.defaultModel },
+            set: { store.state.settings.defaultModel = $0 }
         )
     }
 
-    private var preferAlways: Binding<Bool> {
+    private var streaming: Binding<Bool> {
         Binding(
-            get: { store.state.settings.preferAlways },
-            set: { store.state.settings.preferAlways = $0 }
+            get: { store.state.settings.streaming },
+            set: { store.state.settings.streaming = $0 }
         )
     }
 
-    private var allowAllTools: Binding<Bool> {
+    private var timeoutText: Binding<String> {
         Binding(
-            get: { store.state.settings.allowAllTools },
-            set: { store.state.settings.allowAllTools = $0 }
+            get: { String(store.state.settings.requestTimeout) },
+            set: { store.state.settings.requestTimeout = max(10, min(600, Int($0) ?? 180)) }
+        )
+    }
+
+    private var roundsText: Binding<String> {
+        Binding(
+            get: { String(store.state.settings.historyRounds) },
+            set: { store.state.settings.historyRounds = max(1, min(50, Int($0) ?? 12)) }
         )
     }
 
@@ -63,7 +70,7 @@ struct SettingsView: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("会删除本机所有账号（含独立容器数据）、API 成员、群聊记录和设置，无法恢复。")
+                Text("会删除本机所有账号（含 API Key）、群聊记录和设置，无法恢复。")
             }
         }
     }
@@ -82,10 +89,10 @@ struct SettingsView: View {
                 Text("MuseMux for iOS")
                     .font(.headline)
                     .foregroundColor(Theme.text)
-                Text("版本 1.1.0 · 原生 SwiftUI · 多账号独立容器")
+                Text("版本 2.0.0 · 全原生 SwiftUI · 零网页容器")
                     .font(.caption)
                     .foregroundColor(Theme.sub)
-                Text("界面与数据完全本地化，离线可查看账号、额度和聊天记录")
+                Text("界面、账号、群聊、用量统计全部本地化，离线可用")
                     .font(.caption2)
                     .foregroundColor(Theme.sub)
             }
@@ -97,12 +104,12 @@ struct SettingsView: View {
 
     private var engineCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Muse 页面设置")
+            Text("接口默认设置")
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(Theme.text)
             VStack(alignment: .leading, spacing: 7) {
-                Text("Muse 网址").font(.caption).foregroundColor(Theme.sub)
-                TextField("https://muse.ai/", text: museURL)
+                Text("默认 Base URL").font(.caption).foregroundColor(Theme.sub)
+                TextField("https://api.openai.com/v1", text: defaultBaseURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
@@ -111,36 +118,44 @@ struct SettingsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .foregroundColor(Theme.text)
             }
-            Toggle(isOn: autoApprove) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text("默认模型").font(.caption).foregroundColor(Theme.sub)
+                TextField("gpt-4o-mini", text: defaultModel)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(12)
+                    .background(Theme.card2)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundColor(Theme.text)
+            }
+            Toggle(isOn: streaming) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("自动批准工具确认卡").foregroundColor(Theme.text)
-                    Text("风险自担：确认卡不会自动批准账号安全相关操作")
+                    Text("流式输出（SSE）").foregroundColor(Theme.text)
+                    Text("逐字显示回答；接口不支持时自动回退普通请求")
                         .font(.caption2)
                         .foregroundColor(Theme.sub)
                 }
             }
             .tint(Theme.accent)
-
-            if autoApprove.wrappedValue {
-                Toggle(isOn: preferAlways) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("优先选择「总是允许」").foregroundColor(Theme.text)
-                        Text("遇到工具授权弹窗时优先点总是允许")
-                            .font(.caption2)
-                            .foregroundColor(Theme.sub)
-                    }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("请求超时（秒）").font(.caption).foregroundColor(Theme.sub)
+                    TextField("180", text: timeoutText)
+                        .keyboardType(.numberPad)
+                        .padding(12)
+                        .background(Theme.card2)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundColor(Theme.text)
                 }
-                .tint(Theme.accent)
-
-                Toggle(isOn: allowAllTools) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("允许全部工具/网络权限").foregroundColor(Theme.text)
-                        Text("包含删除、覆盖、网络等敏感操作，务必确认风险")
-                            .font(.caption2)
-                            .foregroundColor(Theme.amber)
-                    }
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("携带历史轮数").font(.caption).foregroundColor(Theme.sub)
+                    TextField("12", text: roundsText)
+                        .keyboardType(.numberPad)
+                        .padding(12)
+                        .background(Theme.card2)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundColor(Theme.text)
                 }
-                .tint(Theme.accent)
             }
         }
         .padding(16)
@@ -154,7 +169,7 @@ struct SettingsView: View {
                 .foregroundColor(Theme.text)
             HStack(spacing: 10) {
                 statBox("账号", "\(store.state.accounts.count)")
-                statBox("API 成员", "\(store.state.apiMembers.count)")
+                statBox("已配置", "\(store.state.accounts.filter { $0.isConfigured }.count)")
                 statBox("对话", "\(store.state.threads.count)")
                 statBox("消息", "\(store.state.threads.reduce(0) { $0 + $1.messages.count })")
             }
@@ -205,11 +220,11 @@ struct SettingsView: View {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.shield.fill")
                     .foregroundColor(Theme.amber)
-                Text("使用说明与风险提示")
+                Text("使用说明")
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(Theme.text)
             }
-            Text("• 本应用是非官方第三方工具，与 Meta / Muse 无关。\n• Muse 账号对话在各自独立的 WKWebView 容器中进行，Cookie 与本地存储互不互通。\n• 多账号、页面自动填写与群聊调度均属于非官方用法，可能触发平台风控（限流、验证或封号），请自行评估、自担风险。\n• API 成员的 Key 仅保存在本机，不会上传。\n• 聊天界面需要网络连接才能向 Muse 或 API 发消息；其余界面和本地历史完全离线可用。")
+            Text("• 本应用是纯原生 SwiftUI 编写的多账号 AI 工作台，不加载任何网页，不再连接 muse.ai。\n• 每个账号可配置任意 OpenAI 兼容接口（Base URL / Key / 模型 / 系统提示词），互不干扰。\n• 群聊支持并行、接力、指挥官三种调度模式，另支持续议一轮与复制对话。\n• API Key、账号与聊天记录只保存在本机，不会上传到任何第三方服务器。\n• 离线时可查看和管理全部本地数据；发消息时需要网络访问你配置的接口。")
                 .font(.caption)
                 .foregroundColor(Theme.sub)
                 .fixedSize(horizontal: false, vertical: true)

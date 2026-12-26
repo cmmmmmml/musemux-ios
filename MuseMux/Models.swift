@@ -3,6 +3,8 @@ import SwiftUI
 
 // MARK: - Persisted models
 
+/// 原生 API 账号：每个账号拥有独立的接口地址、Key、模型、系统提示词与用量统计。
+/// 不再使用 WKWebView / Cookie 容器，所有界面与对话全部由 SwiftUI + URLSession 完成。
 struct MuseAccount: Codable, Identifiable, Equatable {
     var id: String = UUID().uuidString
     var alias: String = ""
@@ -10,14 +12,75 @@ struct MuseAccount: Codable, Identifiable, Equatable {
     var note: String = ""
     var pinned: Bool = false
     var createdAt: Double = Date().timeIntervalSince1970
-    var quotaUsed: Int? = nil
-    var quotaRemaining: Int? = nil
+
+    var baseURL: String = ""
+    var apiKey: String = ""
+    var model: String = ""
+    var systemPrompt: String = ""
+
+    /// 月额度上限（token）。0 表示不限制，只累计展示。
+    var quotaLimitTokens: Int = 0
+    /// 已累计消耗 token（根据接口返回的 usage 或本地估算）。
+    var quotaUsedTokens: Int = 0
     var quotaUpdatedAt: Double? = nil
-    var authState: String = "unknown"      // authenticated / logged_out / unknown
-    var botState: String = "idle"          // idle / working / needs_auth
-    var lastSeenAt: Double = 0
+    var lastUsedAt: Double = 0
+    var lastError: String? = nil
+
+    init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case id, alias, tag, note, pinned, createdAt
+        case baseURL, apiKey, model, systemPrompt
+        case quotaLimitTokens, quotaUsedTokens, quotaUpdatedAt, lastUsedAt, lastError
+    }
+
+    /// 兼容 v1 的旧 state.json：缺少的新字段全部使用默认值。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        alias = try c.decodeIfPresent(String.self, forKey: .alias) ?? ""
+        tag = try c.decodeIfPresent(String.self, forKey: .tag) ?? ""
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        createdAt = try c.decodeIfPresent(Double.self, forKey: .createdAt) ?? Date().timeIntervalSince1970
+        baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? ""
+        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        systemPrompt = try c.decodeIfPresent(String.self, forKey: .systemPrompt) ?? ""
+        quotaLimitTokens = try c.decodeIfPresent(Int.self, forKey: .quotaLimitTokens) ?? 0
+        quotaUsedTokens = try c.decodeIfPresent(Int.self, forKey: .quotaUsedTokens) ?? 0
+        quotaUpdatedAt = try c.decodeIfPresent(Double.self, forKey: .quotaUpdatedAt)
+        lastUsedAt = try c.decodeIfPresent(Double.self, forKey: .lastUsedAt) ?? 0
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+    }
+
+    var isConfigured: Bool {
+        !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var displayName: String {
+        alias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名账号" : alias
+    }
+
+    var modelDisplay: String {
+        model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "默认模型" : model
+    }
+
+    /// 0...100；未设置月上限时返回 nil。
+    var quotaPercent: Int? {
+        guard quotaLimitTokens > 0 else { return nil }
+        let p = Double(quotaUsedTokens) / Double(quotaLimitTokens) * 100.0
+        return min(100, max(0, Int(p.rounded())))
+    }
+
+    var quotaRemainingPercent: Int? {
+        guard let p = quotaPercent else { return nil }
+        return max(0, 100 - p)
+    }
 }
 
+/// 旧版留下的 API 成员模型（仅用于兼容历史群聊里的 api: 成员）。
 struct APIMember: Codable, Identifiable, Equatable {
     var id: String = UUID().uuidString
     var name: String = ""
@@ -36,14 +99,14 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var ts: Double = Date().timeIntervalSince1970
     var status: String = "done"            // sending / done / error
     var error: String? = nil
-    var channel: String? = nil             // dom / api
+    var channel: String? = nil             // api
 }
 
 struct ChatThread: Codable, Identifiable, Equatable {
     var id: String = UUID().uuidString
     var title: String = ""
     var memberKeys: [String] = []
-    var mode: String = "parallel"          // parallel / relay / direct
+    var mode: String = "parallel"          // parallel / relay / commander / direct
     var isGroup: Bool = true
     var messages: [ChatMessage] = []
     var createdAt: Double = Date().timeIntervalSince1970
@@ -51,10 +114,26 @@ struct ChatThread: Codable, Identifiable, Equatable {
 }
 
 struct AppSettings: Codable, Equatable {
-    var museURL: String = "https://muse.ai/"
-    var autoApprove: Bool = false
-    var preferAlways: Bool = true
-    var allowAllTools: Bool = false
+    var defaultBaseURL: String = "https://api.openai.com/v1"
+    var defaultModel: String = "gpt-4o-mini"
+    var streaming: Bool = true
+    var requestTimeout: Int = 180
+    var historyRounds: Int = 12
+
+    init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case defaultBaseURL, defaultModel, streaming, requestTimeout, historyRounds
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        defaultBaseURL = try c.decodeIfPresent(String.self, forKey: .defaultBaseURL) ?? "https://api.openai.com/v1"
+        defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel) ?? "gpt-4o-mini"
+        streaming = try c.decodeIfPresent(Bool.self, forKey: .streaming) ?? true
+        requestTimeout = try c.decodeIfPresent(Int.self, forKey: .requestTimeout) ?? 180
+        historyRounds = try c.decodeIfPresent(Int.self, forKey: .historyRounds) ?? 12
+    }
 }
 
 struct AppState: Codable {
@@ -68,6 +147,11 @@ struct StoreError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
+}
+
+struct ChatResult {
+    let text: String
+    let tokens: Int
 }
 
 // MARK: - Theme
@@ -142,4 +226,10 @@ func relativeTime(_ ts: Double) -> String {
     if diff < 3600 { return "\(Int(diff / 60)) 分钟前" }
     if diff < 86400 { return "\(Int(diff / 3600)) 小时前" }
     return fmtTime(ts)
+}
+
+func fmtTokens(_ n: Int) -> String {
+    if n >= 1_000_000 { return String(format: "%.2fM", Double(n) / 1_000_000.0) }
+    if n >= 10_000 { return String(format: "%.1fK", Double(n) / 1000.0) }
+    return "\(n)"
 }

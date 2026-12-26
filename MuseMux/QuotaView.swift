@@ -51,9 +51,9 @@ struct QuotaView: View {
     }
 
     private var bestId: String? {
-        let rich = accounts.filter { $0.quotaRemaining != nil }
-        guard !rich.isEmpty else { return nil }
-        return rich.max { ($0.quotaRemaining ?? 0) < ($1.quotaRemaining ?? 0) }?.id
+        let judged = accounts.filter { $0.quotaPercent != nil }
+        guard !judged.isEmpty else { return nil }
+        return judged.min { ($0.quotaPercent ?? 0) < ($1.quotaPercent ?? 0) }?.id
     }
 
     var body: some View {
@@ -68,10 +68,10 @@ struct QuotaView: View {
                                 Image(systemName: "chart.bar.xaxis")
                                     .font(.system(size: 38))
                                     .foregroundColor(Theme.accent)
-                                Text("还没有账号额度")
+                                Text("还没有账号用量")
                                     .font(.headline)
                                     .foregroundColor(Theme.text)
-                                Text("到「账号」页添加账号并打开后，额度会自动同步到这里。")
+                                Text("到「账号」页添加 API 账号后，每次对话的 token 用量会自动统计到这里。")
                                     .font(.caption)
                                     .foregroundColor(Theme.sub)
                                     .multilineTextAlignment(.center)
@@ -83,7 +83,7 @@ struct QuotaView: View {
                             ForEach(accounts) { acc in
                                 QuotaCard(account: acc, isBest: acc.id == bestId)
                             }
-                            Text("额度数据取自 muse.ai 页面显示；标红（≥90%）的账号在群发时会被提示避开。")
+                            Text("用量为本机累计统计（优先取接口返回的 usage，没有则按字数估算）；给账号设置月上限后显示百分比，≥90% 标红。")
                                 .font(.caption2)
                                 .foregroundColor(Theme.sub)
                                 .multilineTextAlignment(.center)
@@ -102,7 +102,7 @@ struct QuotaView: View {
                     Button {
                         store.refreshAllQuotas()
                     } label: {
-                        Label("刷新", systemImage: "arrow.clockwise")
+                        Label("说明", systemImage: "info.circle")
                             .font(.caption.weight(.semibold))
                     }
                 }
@@ -122,12 +122,12 @@ struct QuotaView: View {
                 Text("全部账号额度")
                     .font(.headline)
                     .foregroundColor(Theme.text)
-                if let best = accounts.first(where: { $0.id == bestId }), let rem = best.quotaRemaining {
-                    Text("当前最充足：\(best.alias)（剩余 \(rem)%）")
+                if let best = accounts.first(where: { $0.id == bestId }), let rem = best.quotaRemainingPercent {
+                    Text("当前最充足：\(best.displayName)（剩余 \(rem)%）")
                         .font(.caption)
                         .foregroundColor(Theme.green)
                 } else {
-                    Text("打开账号后自动同步用量百分比")
+                    Text("给账号设置月额度上限后显示用量百分比")
                         .font(.caption)
                         .foregroundColor(Theme.sub)
                 }
@@ -144,19 +144,14 @@ struct QuotaCard: View {
     let account: MuseAccount
     let isBest: Bool
 
-    private var used: Int? { account.quotaUsed }
-    private var remaining: Int? { account.quotaRemaining }
+    private var used: Int? { account.quotaPercent }
 
     private var statusText: String {
-        if account.authState == "authenticated" { return "已登录" }
-        if account.authState == "logged_out" { return "未登录" }
-        return account.lastSeenAt > 0 ? "已打开" : "未打开"
+        account.isConfigured ? "接口已配置" : "未配置接口"
     }
 
     private var statusColor: Color {
-        if account.authState == "authenticated" { return Theme.green }
-        if account.authState == "logged_out" { return Theme.red }
-        return Theme.sub
+        account.isConfigured ? Theme.green : Theme.amber
     }
 
     var body: some View {
@@ -164,7 +159,7 @@ struct QuotaCard: View {
             QuotaRing(used: used, size: 76)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text(account.alias)
+                    Text(account.displayName)
                         .font(.headline)
                         .foregroundColor(Theme.text)
                         .lineLimit(1)
@@ -187,13 +182,14 @@ struct QuotaCard: View {
                             .clipShape(Capsule())
                     }
                 }
-                if let used = used, let rem = remaining {
-                    Text("已用 \(used)% · 剩余 \(rem)%")
-                        .font(.subheadline.weight(.semibold))
+                if let used = used, let rem = account.quotaRemainingPercent {
+                    Text("已用 \(used)% · 剩余 \(rem)% · \(fmtTokens(account.quotaUsedTokens)) / \(fmtTokens(account.quotaLimitTokens))")
+                        .font(.caption.weight(.semibold))
                         .foregroundColor(used >= 90 ? Theme.red : (used >= 70 ? Theme.amber : Theme.accent2))
+                        .lineLimit(2)
                 } else {
-                    Text("尚未读取到额度")
-                        .font(.subheadline)
+                    Text("已用 \(fmtTokens(account.quotaUsedTokens)) tokens · 未设月上限")
+                        .font(.caption)
                         .foregroundColor(Theme.sub)
                 }
                 HStack(spacing: 6) {
@@ -206,8 +202,8 @@ struct QuotaCard: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    NavigationLink(destination: AccountWebScreen(accountId: account.id)) {
-                        Text("打开账号")
+                    NavigationLink(destination: AccountDetailView(accountId: account.id)) {
+                        Text("查看账号")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
@@ -217,9 +213,9 @@ struct QuotaCard: View {
                     }
                     .buttonStyle(.plain)
                     Button {
-                        store.refreshQuota(for: account)
+                        store.resetQuota(for: account)
                     } label: {
-                        Text("刷新额度")
+                        Text("重置用量")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)

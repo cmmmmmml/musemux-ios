@@ -1,13 +1,11 @@
 import Foundation
 import SwiftUI
-import WebKit
 
 @MainActor
 final class AppStore: ObservableObject {
     @Published var state: AppState = AppState()
     @Published var toast: String? = nil
 
-    private var containers: [String: MuseContainer] = [:]
     private var saveTask: Task<Void, Never>? = nil
     private let fileURL: URL
 
@@ -53,28 +51,33 @@ final class AppStore: ObservableObject {
     }
 
     func clearAllData() {
-        for c in containers.values { c.webView.stopLoading() }
-        containers.removeAll()
-        let ids = state.accounts.map { $0.id }
         state = AppState()
         saveNow()
-        if #available(iOS 17.0, *) {
-            for id in ids {
-                if let u = UUID(uuidString: id) {
-                    WKWebsiteDataStore.remove(forIdentifier: u) { _ in }
-                }
-            }
-        }
     }
 
     // MARK: - Accounts
 
-    func addAccount(alias: String, tag: String, note: String) -> MuseAccount {
+    @discardableResult
+    func addAccount(
+        alias: String,
+        tag: String,
+        note: String,
+        baseURL: String = "",
+        apiKey: String = "",
+        model: String = "",
+        systemPrompt: String = "",
+        quotaLimitTokens: Int = 0
+    ) -> MuseAccount {
         var a = MuseAccount()
         a.id = UUID().uuidString
         a.alias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
         a.tag = tag.trimmingCharacters(in: .whitespacesAndNewlines)
         a.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        a.baseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        a.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        a.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        a.systemPrompt = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        a.quotaLimitTokens = max(0, quotaLimitTokens)
         state.accounts.append(a)
         scheduleSave()
         return a
@@ -82,9 +85,15 @@ final class AppStore: ObservableObject {
 
     func updateAccount(_ account: MuseAccount) {
         guard let i = state.accounts.firstIndex(where: { $0.id == account.id }) else { return }
-        state.accounts[i] = account
+        var cleaned = account
+        cleaned.alias = cleaned.alias.trimmingCharacters(in: .whitespacesAndNewlines)
+        cleaned.baseURL = cleaned.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        cleaned.apiKey = cleaned.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        cleaned.model = cleaned.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        cleaned.quotaLimitTokens = max(0, cleaned.quotaLimitTokens)
+        cleaned.quotaUsedTokens = max(0, cleaned.quotaUsedTokens)
+        state.accounts[i] = cleaned
         scheduleSave()
-        containers[account.id]?.applyFlags(settings: state.settings)
     }
 
     func togglePin(_ account: MuseAccount) {
@@ -94,8 +103,6 @@ final class AppStore: ObservableObject {
     }
 
     func deleteAccount(_ account: MuseAccount) {
-        containers[account.id]?.webView.stopLoading()
-        containers[account.id] = nil
         state.accounts.removeAll { $0.id == account.id }
         let key = memberKey(.muse, account.id)
         for i in state.threads.indices {
@@ -103,59 +110,42 @@ final class AppStore: ObservableObject {
         }
         state.threads.removeAll { $0.memberKeys.isEmpty }
         scheduleSave()
-        if #available(iOS 17.0, *) {
-            if let u = UUID(uuidString: account.id) {
-                WKWebsiteDataStore.remove(forIdentifier: u) { _ in }
-            }
-        }
     }
 
-    func container(for account: MuseAccount) -> MuseContainer {
-        if let c = containers[account.id] {
-            c.applyFlags(settings: state.settings)
-            return c
-        }
-        let url = URL(string: state.settings.museURL) ?? URL(string: "https://muse.ai/")!
-        let c = MuseContainer(accountId: account.id, museURL: url, settings: state.settings)
-        let aid = account.id
-        c.onStatus = { [weak self] auth, bot, used, rem, ts in
-            Task { @MainActor in
-                self?.applyStatus(accountId: aid, auth: auth, bot: bot, used: used, remaining: rem, updatedAt: ts)
-            }
-        }
-        containers[account.id] = c
-        return c
-    }
-
-    func applyStatus(accountId: String, auth: String, bot: String, used: Int?, remaining: Int?, updatedAt: Double) {
-        guard let i = state.accounts.firstIndex(where: { $0.id == accountId }) else { return }
-        var a = state.accounts[i]
-        var changed = false
-        if a.authState != auth { a.authState = auth; changed = true }
-        if a.botState != bot { a.botState = bot; changed = true }
-        if let used = used, a.quotaUsed != used { a.quotaUsed = used; changed = true }
-        if let remaining = remaining, a.quotaRemaining != remaining { a.quotaRemaining = remaining; changed = true }
-        if updatedAt > 0, a.quotaUpdatedAt != updatedAt { a.quotaUpdatedAt = updatedAt; changed = true }
-        a.lastSeenAt = Date().timeIntervalSince1970
-        state.accounts[i] = a
-        if changed { scheduleSave() }
+    func resetQuota(for account: MuseAccount) {
+        guard let i = state.accounts.firstIndex(where: { $0.id == account.id }) else { return }
+        state.accounts[i].quotaUsedTokens = 0
+        state.accounts[i].quotaUpdatedAt = Date().timeIntervalSince1970
+        state.accounts[i].lastError = nil
+        scheduleSave()
+        showToast("已重置「\(state.accounts[i].displayName)」的用量统计")
     }
 
     func refreshQuota(for account: MuseAccount) {
-        let c = container(for: account)
-        c.scanQuota()
+        showToast("用量为本机累计统计；发消息时根据接口返回的 usage 自动更新")
     }
 
     func refreshAllQuotas() {
-        for account in state.accounts {
-            if containers[account.id] != nil {
-                containers[account.id]?.scanQuota()
-            }
-        }
-        showToast("已刷新已打开账号的额度；未打开的账号点「打开」后自动同步")
+        showToast("用量为本机累计统计；发消息时自动更新")
     }
 
-    // MARK: - API members
+    private func recordUsage(accountId: String, tokens: Int) {
+        guard let i = state.accounts.firstIndex(where: { $0.id == accountId }) else { return }
+        state.accounts[i].quotaUsedTokens += max(0, tokens)
+        state.accounts[i].quotaUpdatedAt = Date().timeIntervalSince1970
+        state.accounts[i].lastUsedAt = Date().timeIntervalSince1970
+        state.accounts[i].lastError = nil
+        scheduleSave()
+    }
+
+    private func recordError(accountId: String, message: String) {
+        guard let i = state.accounts.firstIndex(where: { $0.id == accountId }) else { return }
+        state.accounts[i].lastError = message
+        state.accounts[i].lastUsedAt = Date().timeIntervalSince1970
+        scheduleSave()
+    }
+
+    // MARK: - Legacy API members (kept for old group threads)
 
     func addAPIMember(_ member: APIMember) {
         var m = member
@@ -178,7 +168,6 @@ final class AppStore: ObservableObject {
 
     func settingsChanged() {
         scheduleSave()
-        for c in containers.values { c.applyFlags(settings: state.settings) }
     }
 
     func showToast(_ text: String) {
@@ -199,7 +188,7 @@ final class AppStore: ObservableObject {
         let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return key }
         if parts[0] == "muse", let a = state.accounts.first(where: { $0.id == parts[1] }) {
-            return a.alias.isEmpty ? "Muse" : a.alias
+            return a.displayName
         }
         if parts[0] == "api", let m = state.apiMembers.first(where: { $0.id == parts[1] }) {
             return m.name.isEmpty ? "API" : m.name
@@ -208,7 +197,7 @@ final class AppStore: ObservableObject {
     }
 
     func memberKind(_ key: String) -> String {
-        key.hasPrefix("muse:") ? "Muse" : (key.hasPrefix("api:") ? "API" : "其他")
+        key.hasPrefix("muse:") ? "原生账号" : (key.hasPrefix("api:") ? "API" : "其他")
     }
 
     // MARK: - Threads
@@ -262,15 +251,22 @@ final class AppStore: ObservableObject {
         scheduleSave()
     }
 
-    private func historyBefore(threadId: String, messageId: String? = nil) -> [(String, String)] {
+    /// 给某个成员构造上下文：其他成员的回答以「用户补充」的形式提供，保证多账号群聊上下文可读。
+    private func historyBefore(threadId: String, key: String, messageId: String? = nil) -> [(String, String)] {
         guard let thread = state.threads.first(where: { $0.id == threadId }) else { return [] }
         var msgs = thread.messages
         if let mid = messageId, let idx = msgs.firstIndex(where: { $0.id == mid }) {
             msgs = Array(msgs[..<idx])
         }
-        return msgs.filter { $0.status == "done" && ($0.role == "user" || $0.role == "assistant") && !$0.text.isEmpty }
-            .suffix(20)
-            .map { ($0.role, $0.text) }
+        let limit = max(4, state.settings.historyRounds * 2)
+        let usable = msgs.filter {
+            $0.status == "done" && ($0.role == "user" || $0.role == "assistant") && !$0.text.isEmpty
+        }.suffix(limit)
+        return usable.map { m in
+            if m.role == "user" { return ("user", m.text) }
+            if m.senderId == key { return ("assistant", m.text) }
+            return ("user", "【\(m.senderName)】\n\(m.text)")
+        }
     }
 
     // MARK: - Sending
@@ -320,15 +316,14 @@ final class AppStore: ObservableObject {
 
     @discardableResult
     private func appendPlaceholder(threadId: String, key: String) -> String {
-        let channel = key.hasPrefix("muse:") ? "dom" : "api"
-        let m = ChatMessage(role: "assistant", senderId: key, senderName: memberLabel(key), text: "", ts: Date().timeIntervalSince1970, status: "sending", error: nil, channel: channel)
+        let m = ChatMessage(role: "assistant", senderId: key, senderName: memberLabel(key), text: "", ts: Date().timeIntervalSince1970, status: "sending", error: nil, channel: "api")
         appendMessage(threadId: threadId, message: m)
         return m.id
     }
 
     private func startReply(threadId: String, key: String, prompt: String) {
         let msgId = appendPlaceholder(threadId: threadId, key: key)
-        let history = historyBefore(threadId: threadId, messageId: msgId)
+        let history = historyBefore(threadId: threadId, key: key, messageId: msgId)
         Task { @MainActor in
             do {
                 let reply = try await self.runMember(key: key, prompt: prompt, history: history, threadId: threadId, messageId: msgId)
@@ -344,7 +339,7 @@ final class AppStore: ObservableObject {
             var previous = ""
             for key in keys {
                 let msgId = self.appendPlaceholder(threadId: threadId, key: key)
-                let history = self.historyBefore(threadId: threadId, messageId: msgId)
+                let history = self.historyBefore(threadId: threadId, key: key, messageId: msgId)
                 let effective = previous.isEmpty ? prompt : "\(prompt)\n\n【上一位成员的回答，请参考后接力回答】\n\(previous)"
                 do {
                     let reply = try await self.runMember(key: key, prompt: effective, history: history, threadId: threadId, messageId: msgId)
@@ -357,13 +352,13 @@ final class AppStore: ObservableObject {
         }
     }
 
-    /// 指挥官模式：所有成员并行回答 → 首位成员综合汇总出最终结论
+    /// 指挥官模式：所有成员并行回答 → 首位成功成员综合汇总出最终结论
     private func runCommander(threadId: String, keys: [String], prompt: String) {
         Task { @MainActor in
             var jobs: [(key: String, msgId: String, history: [(String, String)])] = []
             for key in keys {
                 let mid = self.appendPlaceholder(threadId: threadId, key: key)
-                let hist = self.historyBefore(threadId: threadId, messageId: mid)
+                let hist = self.historyBefore(threadId: threadId, key: key, messageId: mid)
                 jobs.append((key, mid, hist))
             }
             let results: [(String, String?, String?)] = await withTaskGroup(of: (String, String?, String?).self) { group in
@@ -405,30 +400,87 @@ final class AppStore: ObservableObject {
         }
     }
 
+    private func normalizedMessages(prompt: String, history: [(String, String)]) -> [(String, String)] {
+        var msgs = history
+        if let last = msgs.last, last.0 == "user", last.1 == prompt {
+            return msgs
+        }
+        msgs.append(("user", prompt))
+        return msgs
+    }
+
     private func runMember(key: String, prompt: String, history: [(String, String)], threadId: String, messageId: String) async throws -> String {
+        let messages = normalizedMessages(prompt: prompt, history: history)
+        let tid = threadId
+        let mid = messageId
+        let timeout = state.settings.requestTimeout
+        let streaming = state.settings.streaming
+
         if key.hasPrefix("muse:") {
             let id = String(key.dropFirst(5))
             guard let acc = state.accounts.first(where: { $0.id == id }) else {
                 throw StoreError("账号不存在或已删除")
             }
-            let c = container(for: acc)
-            return try await c.dispatchPrompt(prompt)
+            guard acc.isConfigured else {
+                throw StoreError("该账号还没配置接口：请回到「账号」页编辑，填写 Base URL 和 API Key")
+            }
+            do {
+                let result: ChatResult
+                if streaming {
+                    result = try await APIClient.chatStream(
+                        baseURL: acc.baseURL,
+                        apiKey: acc.apiKey,
+                        model: acc.model,
+                        systemPrompt: acc.systemPrompt,
+                        messages: messages,
+                        timeout: timeout
+                    ) { partial in
+                        Task { @MainActor in
+                            self.updateMessage(threadId: tid, messageId: mid, status: "sending", text: partial, error: nil)
+                        }
+                    }
+                } else {
+                    result = try await APIClient.chat(
+                        baseURL: acc.baseURL,
+                        apiKey: acc.apiKey,
+                        model: acc.model,
+                        systemPrompt: acc.systemPrompt,
+                        messages: messages,
+                        timeout: timeout
+                    )
+                }
+                recordUsage(accountId: id, tokens: result.tokens)
+                return result.text
+            } catch {
+                recordError(accountId: id, message: error.localizedDescription)
+                throw error
+            }
         }
+
         if key.hasPrefix("api:") {
             let id = String(key.dropFirst(4))
             guard let m = state.apiMembers.first(where: { $0.id == id }) else {
                 throw StoreError("API 成员不存在或已删除")
             }
-            var msgs = history
-            msgs.append(("user", prompt))
-            let tid = threadId
-            let mid = messageId
-            return try await APIClient.chatStream(member: m, messages: msgs) { partial in
-                Task { @MainActor in
-                    self.updateMessage(threadId: tid, messageId: mid, status: "sending", text: partial, error: nil)
+            let result: ChatResult
+            if streaming {
+                result = try await APIClient.chatStream(
+                    baseURL: m.baseURL, apiKey: m.apiKey, model: m.model, systemPrompt: m.systemPrompt,
+                    messages: messages, timeout: timeout
+                ) { partial in
+                    Task { @MainActor in
+                        self.updateMessage(threadId: tid, messageId: mid, status: "sending", text: partial, error: nil)
+                    }
                 }
+            } else {
+                result = try await APIClient.chat(
+                    baseURL: m.baseURL, apiKey: m.apiKey, model: m.model, systemPrompt: m.systemPrompt,
+                    messages: messages, timeout: timeout
+                )
             }
+            return result.text
         }
+
         throw StoreError("未知成员类型")
     }
 }

@@ -25,7 +25,6 @@ jobs:
         run: |
           ls -lh MuseMux
           test -f MuseMux/MuseMuxApp.swift
-          test -f MuseMux/Resources/muse_bridge.js
           test -f MuseMux/Assets.xcassets/AppIcon.appiconset/icon-1024.png
 
       - name: Archive (unsigned)
@@ -43,7 +42,7 @@ jobs:
         run: |
           APP="$RUNNER_TEMP/MuseMux.xcarchive/Products/Applications/MuseMux.app"
           test -f "$APP/MuseMux"
-          test -f "$APP/muse_bridge.js"
+          ! test -f "$APP/muse_bridge.js"
           ls -lh "$APP" | head -30
 
       - name: Package IPA
