@@ -1,71 +1,59 @@
 import SwiftUI
-import UIKit
 
 @main
 struct MuseMuxApp: App {
-    @StateObject private var store = AppStore()
-
-    init() {
-        let tab = UITabBarAppearance()
-        tab.configureWithOpaqueBackground()
-        tab.backgroundColor = UIColor(red: 12/255, green: 21/255, blue: 38/255, alpha: 1)
-        UITabBar.appearance().standardAppearance = tab
-        UITabBar.appearance().scrollEdgeAppearance = tab
-
-        let nav = UINavigationBarAppearance()
-        nav.configureWithOpaqueBackground()
-        nav.backgroundColor = UIColor(red: 8/255, green: 14/255, blue: 26/255, alpha: 1)
-        nav.titleTextAttributes = [.foregroundColor: UIColor(red: 236/255, green: 242/255, blue: 255/255, alpha: 1)]
-        nav.largeTitleTextAttributes = [.foregroundColor: UIColor(red: 236/255, green: 242/255, blue: 255/255, alpha: 1)]
-        UINavigationBar.appearance().standardAppearance = nav
-        UINavigationBar.appearance().scrollEdgeAppearance = nav
-        UINavigationBar.appearance().compactAppearance = nav
-    }
+    @StateObject private var store = MuseStore()
+    @State private var selectedTab = 0
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(store)
-                .preferredColorScheme(.dark)
+            TabView(selection: $selectedTab) {
+                AccountsView()
+                    .tabItem { Label("账号", systemImage: "person.2.fill") }
+                    .tag(0)
+                ActiveChatTab()
+                    .tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right.fill") }
+                    .tag(1)
+                SpacesView()
+                    .tabItem { Label("空间", systemImage: "square.grid.2x2.fill") }
+                    .tag(2)
+                SettingsView()
+                    .tabItem { Label("设置", systemImage: "gearshape.fill") }
+                    .tag(3)
+            }
+            .environmentObject(store)
+            .preferredColorScheme(.dark)
+            .tint(Color(red: 0.36, green: 0.63, blue: 1.0))
         }
     }
 }
 
-struct RootView: View {
-    @EnvironmentObject var store: AppStore
+/// Chat tab shows the currently selected account's native workspace.
+struct ActiveChatTab: View {
+    @EnvironmentObject private var store: MuseStore
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            TabView {
-                AccountsView()
-                    .tabItem { Label("账号", systemImage: "person.2.fill") }
-                QuotaView()
-                    .tabItem { Label("额度", systemImage: "chart.bar.fill") }
-                ThreadsView()
-                    .tabItem { Label("群聊", systemImage: "bubble.left.and.bubble.right.fill") }
-                DirectView()
-                    .tabItem { Label("单聊", systemImage: "bubble.left.fill") }
-                SettingsView()
-                    .tabItem { Label("设置", systemImage: "gearshape.fill") }
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                if let account = store.activeAccount {
+                    AccountWorkspaceView(session: store.session(for: account), embedded: true)
+                } else {
+                    VStack(spacing: 14) {
+                        Image(systemName: "bubble.left.and.bubble.right")
+                            .font(.system(size: 42, weight: .light))
+                            .foregroundStyle(.white.opacity(0.55))
+                        Text("先添加一个 Muse 账号").font(.headline)
+                        Text("在「账号」页添加并验证 hatch_sess 会话密钥后，\n点哪个账号就能直接用哪个账号发消息。")
+                            .font(.footnote)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.white.opacity(0.6))
+                            .padding(.horizontal, 32)
+                    }
+                }
             }
-            .tint(Theme.accent)
-
-            if let toast = store.toast {
-                Text(toast)
-                    .font(.footnote.weight(.medium))
-                    .foregroundColor(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(Color.black.opacity(0.82))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(Theme.stroke, lineWidth: 1))
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 72)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            .navigationTitle("聊天")
+            .navigationBarTitleDisplayMode(.inline)
         }
-        .animation(.easeInOut(duration: 0.2), value: store.toast)
-        .background(Theme.bg.ignoresSafeArea())
     }
 }

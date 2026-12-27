@@ -1,57 +1,56 @@
 import SwiftUI
+import UIKit
 
 struct AccountsView: View {
-    @EnvironmentObject var store: AppStore
+    @EnvironmentObject private var store: MuseStore
     @State private var showAdd = false
-
-    private var accounts: [MuseAccount] {
-        store.state.accounts.sorted { a, b in
-            if a.pinned != b.pinned { return a.pinned && !b.pinned }
-            return a.createdAt < b.createdAt
-        }
-    }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Theme.bg.ignoresSafeArea()
+                AppBackground()
                 ScrollView {
                     VStack(spacing: 14) {
                         headerCard
-                        if accounts.isEmpty {
+                        if store.accounts.isEmpty {
                             emptyCard
                         } else {
-                            ForEach(accounts) { acc in
-                                AccountCard(account: acc)
+                            ForEach(store.accounts) { account in
+                                let session = store.session(for: account)
+                                NavigationLink {
+                                    AccountWorkspaceView(session: session, embedded: false)
+                                        .onAppear { store.activeAccountId = account.id }
+                                } label: {
+                                    AccountCard(session: session, account: account, isActive: store.activeAccountId == account.id)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            Text("每个账号独立登录态；已登录时点账号直接进入原生聊天，未登录只弹一次登录页")
-                                .font(.caption)
-                                .foregroundColor(Theme.sub)
-                                .multilineTextAlignment(.center)
-                                .padding(.top, 4)
                         }
+                        Text("全部聊天、会话、空间均直接走 Muse 原生网关（Noise 加密 WebSocket + HTTPS 接口），App 内没有 WKWebView / 网页壳。")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.45))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 12)
+                            .padding(.top, 6)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 30)
+                    .padding(.bottom, 24)
                 }
             }
             .navigationTitle("MuseMux")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showAdd = true
                     } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(Theme.accent)
+                        Image(systemName: "plus.circle.fill").font(.title3)
                     }
-                    .accessibilityLabel("添加账号")
                 }
             }
             .sheet(isPresented: $showAdd) {
                 AddAccountSheet()
+                    .environmentObject(store)
             }
         }
     }
@@ -59,310 +58,197 @@ struct AccountsView: View {
     private var headerCard: some View {
         HStack(spacing: 14) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(LinearGradient(colors: [Theme.accent, Theme.accent2], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 52, height: 52)
-                Image(systemName: "square.stack.3d.up.fill")
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundColor(.white)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(red: 0.22, green: 0.48, blue: 1.0), Color(red: 0.15, green: 0.30, blue: 0.85)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 56, height: 56)
+                Text("M").font(.system(size: 28, weight: .heavy, design: .rounded)).foregroundStyle(.white)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text("多账号工作台")
-                    .font(.headline)
-                    .foregroundColor(Theme.text)
-                Text("\(store.state.accounts.count) 个 Muse 账号 · \(store.state.apiMembers.count) 个 API 成员 · 离线可用")
+                Text("原生多账号工作站").font(.headline)
+                Text("\(store.accounts.count) 个账号 · 独立会话 · 点击即发消息")
                     .font(.caption)
-                    .foregroundColor(Theme.sub)
+                    .foregroundStyle(.white.opacity(0.62))
             }
             Spacer()
         }
-        .padding(16)
-        .cardStyle()
+        .glassCard()
     }
 
     private var emptyCard: some View {
         VStack(spacing: 12) {
             Image(systemName: "person.crop.circle.badge.plus")
-                .font(.system(size: 42))
-                .foregroundStyle(Theme.accent)
-            Text("还没有账号")
-                .font(.headline)
-                .foregroundColor(Theme.text)
-            Text("添加多个 Muse 账号，各自独立登录；点哪个账号就用哪个号发消息，登录态互不干扰。")
-                .font(.subheadline)
-                .foregroundColor(Theme.sub)
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(Color(red: 0.45, green: 0.7, blue: 1.0))
+            Text("还没有 Muse 账号").font(.headline)
+            Text("点右上角 +，粘贴 hatch_sess 会话密钥，App 会直接调用 muse.ai 的验证接口登录。")
+                .font(.footnote)
                 .multilineTextAlignment(.center)
+                .foregroundStyle(.white.opacity(0.6))
             Button {
                 showAdd = true
             } label: {
-                Label("添加第一个账号", systemImage: "plus")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(Theme.accent)
-                    .foregroundColor(.white)
-                    .clipShape(Capsule())
+                Text("添加账号").font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 22).padding(.vertical, 10)
+                    .background(Capsule().fill(Color(red: 0.25, green: 0.52, blue: 1.0)))
+                    .foregroundStyle(.white)
             }
             .padding(.top, 4)
         }
-        .padding(24)
         .frame(maxWidth: .infinity)
-        .cardStyle()
+        .padding(.vertical, 28)
+        .glassCard()
     }
 }
 
 struct AccountCard: View {
-    @EnvironmentObject var store: AppStore
+    @ObservedObject var session: AccountSession
     let account: MuseAccount
-    @State private var showEdit = false
-    @State private var showDelete = false
-
-    private var statusInfo: (String, Color) {
-        if account.authState == "authenticated" {
-            if account.botState == "working" { return ("工作中", Theme.amber) }
-            return ("已登录", Theme.green)
-        }
-        if account.authState == "logged_out" { return ("未登录", Theme.red) }
-        if account.lastSeenAt > 0 { return ("已打开", Theme.accent) }
-        return ("未打开", Theme.sub)
-    }
-
-    private var avatarGradient: LinearGradient {
-        let palettes: [[UInt]] = [[0x3B82F6, 0x22D3EE], [0x8B5CF6, 0xEC4899], [0x10B981, 0x84CC16], [0xF59E0B, 0xEF4444], [0x6366F1, 0x06B6D4]]
-        let seed = abs(account.id.hashValue) % palettes.count
-        let p = palettes[seed]
-        return LinearGradient(colors: [Color(hex: p[0]), Color(hex: p[1])], startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
+    let isActive: Bool
 
     var body: some View {
-        HStack(spacing: 12) {
-            NavigationLink(destination: AccountGateView(accountId: account.id)) {
-                HStack(spacing: 12) {
-                    ZStack {
-                        Circle().fill(avatarGradient).frame(width: 46, height: 46)
-                        Text(String(account.alias.trimmingCharacters(in: .whitespaces).prefix(1)).isEmpty ? "M" : String(account.alias.trimmingCharacters(in: .whitespaces).prefix(1)))
-                            .font(.system(size: 19, weight: .bold))
-                            .foregroundColor(.white)
-                    }
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
-                            Text(account.alias.isEmpty ? "未命名账号" : account.alias)
-                                .font(.headline)
-                                .foregroundColor(Theme.text)
-                                .lineLimit(1)
-                            if account.pinned {
-                                Image(systemName: "pin.fill")
-                                    .font(.caption2)
-                                    .foregroundColor(Theme.amber)
-                            }
-                            if !account.tag.isEmpty {
-                                Text(account.tag)
-                                    .font(.caption2)
-                                    .foregroundColor(Theme.accent2)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Theme.accent2.opacity(0.12))
-                                    .clipShape(Capsule())
-                            }
-                        }
-                        HStack(spacing: 6) {
-                            Circle().fill(statusInfo.1).frame(width: 7, height: 7)
-                            Text(statusInfo.0)
-                                .font(.caption)
-                                .foregroundColor(statusInfo.1)
-                            if let used = account.quotaUsed {
-                                Text("· 用量 \(used)%")
-                                    .font(.caption)
-                                    .foregroundColor(used >= 90 ? Theme.red : Theme.sub)
-                            }
-                        }
-                        if let used = account.quotaUsed {
-                            ProgressView(value: Double(used), total: 100)
-                                .tint(used >= 90 ? Theme.red : Theme.accent)
-                                .frame(height: 4)
-                        }
-                        if !account.note.isEmpty {
-                            Text(account.note)
-                                .font(.caption2)
-                                .foregroundColor(Theme.sub)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
+        HStack(spacing: 13) {
+            ZStack {
+                Circle()
+                    .fill(isActive ? Color(red: 0.25, green: 0.55, blue: 1.0) : Color.white.opacity(0.12))
+                    .frame(width: 42, height: 42)
+                Text(String(account.name.prefix(1)).uppercased())
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
             }
-            .buttonStyle(.plain)
-
-            Menu {
-                Button {
-                    store.togglePin(account)
-                } label: {
-                    Label(account.pinned ? "取消置顶" : "置顶", systemImage: "pin")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(account.name).font(.headline).lineLimit(1)
+                HStack(spacing: 6) {
+                    StatusPill(text: statusText, ok: session.status.connected)
+                    if isActive {
+                        Text("当前").font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color(red: 0.55, green: 0.78, blue: 1.0))
+                    }
                 }
-                Button {
-                    showEdit = true
-                } label: {
-                    Label("编辑资料", systemImage: "pencil")
-                }
-                Divider()
-                Button(role: .destructive) {
-                    showDelete = true
-                } label: {
-                    Label("删除账号及独立数据", systemImage: "trash")
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title3)
-                    .foregroundColor(Theme.sub)
-                    .frame(width: 34, height: 34)
-                    .contentShape(Rectangle())
             }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white.opacity(0.4))
         }
         .padding(14)
-        .cardStyle()
-        .sheet(isPresented: $showEdit) {
-            EditAccountSheet(account: account)
-        }
-        .confirmationDialog("删除「\(account.alias)」？", isPresented: $showDelete, titleVisibility: .visible) {
-            Button("删除账号及独立数据", role: .destructive) {
-                store.deleteAccount(account)
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("该账号的独立容器数据（Cookie、缓存）会被一并清除，无法恢复。")
-        }
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(isActive ? Color(red: 0.16, green: 0.32, blue: 0.62).opacity(0.45) : Color.white.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(isActive ? Color(red: 0.35, green: 0.62, blue: 1.0).opacity(0.7) : Color.white.opacity(0.09), lineWidth: 1)
+        )
+    }
+
+    private var statusText: String {
+        if session.status.connecting { return "连接中" }
+        if session.status.connected { return "原生协议在线" }
+        return "点击进入并连接"
     }
 }
 
 struct AddAccountSheet: View {
-    @EnvironmentObject var store: AppStore
+    @EnvironmentObject private var store: MuseStore
     @Environment(\.dismiss) private var dismiss
-    @State private var alias = ""
-    @State private var tag = ""
-    @State private var note = ""
+
+    @State private var name = ""
+    @State private var cookie = ""
+    @State private var busy = false
+    @State private var errorText = ""
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Theme.bg.ignoresSafeArea()
-                VStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("账号名称").font(.caption).foregroundColor(Theme.sub)
-                        TextField("例如：主号 / 小号 A", text: $alias)
-                            .textInputAutocapitalization(.never)
-                            .padding(12)
-                            .background(Theme.card2)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundColor(Theme.text)
+                AppBackground()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("账号备注名").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.65))
+                            TextField("例如：小号 1", text: $name)
+                                .textInputAutocapitalization(.never)
+                                .padding(13)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Muse 会话密钥（hatch_sess）").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.65))
+                            SecureField("hatch_sess=... 或只粘贴 hatch_sess 的值", text: $cookie)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(13)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+                            Button {
+                                if let s = UIPasteboard.general.string { cookie = s }
+                            } label: {
+                                Label("从剪贴板粘贴", systemImage: "doc.on.clipboard")
+                                    .font(.footnote.weight(.medium))
+                            }
+                        }
+
+                        if !errorText.isEmpty {
+                            Text(errorText)
+                                .font(.footnote)
+                                .foregroundStyle(Color(red: 1.0, green: 0.55, blue: 0.55))
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.red.opacity(0.12)))
+                        }
+
+                        Button {
+                            Task { await login() }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if busy { ProgressView().tint(.white) }
+                                Text(busy ? "正在直接调用 muse.ai 接口验证…" : "验证并登录")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(Color(red: 0.24, green: 0.5, blue: 1.0)))
+                            .foregroundStyle(.white)
+                        }
+                        .disabled(busy || cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        VStack(alignment: .leading, spacing: 7) {
+                            Label("全程原生接口，无网页容器", systemImage: "lock.shield")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Color(red: 0.62, green: 0.82, blue: 1.0))
+                            Text("登录会依次调用：POST /api/auth/check → GET /api/session → POST /api/hatch/token，验证通过后把账号保存到本机，离线也能打开 App 界面。")
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.58))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("会话密钥来自已在浏览器登录 muse.ai 的账号（开发者工具 → Application → Cookies → https://muse.ai → hatch_sess）。")
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.45))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(13)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.05)))
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("标签（可选）").font(.caption).foregroundColor(Theme.sub)
-                        TextField("例如：Pro / 学生", text: $tag)
-                            .padding(12)
-                            .background(Theme.card2)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundColor(Theme.text)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("备注（可选）").font(.caption).foregroundColor(Theme.sub)
-                        TextField("仅本地保存", text: $note)
-                            .padding(12)
-                            .background(Theme.card2)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundColor(Theme.text)
-                    }
-                    Text("创建后点该账号：未登录会打开登录页，登录成功后自动进入原生聊天；每个账号的登录态和本地存储完全隔离。")
-                        .font(.caption)
-                        .foregroundColor(Theme.sub)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Spacer()
+                    .padding(18)
                 }
-                .padding(18)
             }
-            .navigationTitle("添加账号")
+            .navigationTitle("添加 Muse 账号")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("创建") {
-                        let name = alias.trimmingCharacters(in: .whitespacesAndNewlines)
-                        _ = store.addAccount(alias: name.isEmpty ? "Muse \(store.state.accounts.count + 1)" : name, tag: tag, note: note)
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
                 }
             }
         }
-        .preferredColorScheme(.dark)
-    }
-}
-
-struct EditAccountSheet: View {
-    @EnvironmentObject var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft: MuseAccount
-
-    init(account: MuseAccount) {
-        _draft = State(initialValue: account)
     }
 
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
-                VStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("账号名称").font(.caption).foregroundColor(Theme.sub)
-                        TextField("名称", text: $draft.alias)
-                            .padding(12)
-                            .background(Theme.card2)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundColor(Theme.text)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("标签").font(.caption).foregroundColor(Theme.sub)
-                        TextField("标签", text: $draft.tag)
-                            .padding(12)
-                            .background(Theme.card2)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundColor(Theme.text)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("备注").font(.caption).foregroundColor(Theme.sub)
-                        TextField("备注", text: $draft.note)
-                            .padding(12)
-                            .background(Theme.card2)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundColor(Theme.text)
-                    }
-                    Toggle(isOn: $draft.pinned) {
-                        Text("置顶账号").foregroundColor(Theme.text)
-                    }
-                    .tint(Theme.accent)
-                    Spacer()
-                }
-                .padding(18)
-            }
-            .navigationTitle("编辑账号")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") {
-                        let name = draft.alias.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if name.isEmpty { draft.alias = "未命名账号" }
-                        store.updateAccount(draft)
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
-                }
-            }
+    private func login() async {
+        busy = true
+        errorText = ""
+        defer { busy = false }
+        do {
+            let verified = try await MuseREST.validate(cookie: cookie)
+            _ = store.addAccount(name: name, cookie: verified.cookie, vmId: verified.vmId)
+            dismiss()
+        } catch {
+            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
-        .preferredColorScheme(.dark)
     }
 }
