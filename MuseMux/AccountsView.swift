@@ -80,7 +80,7 @@ struct AccountsView: View {
                 .font(.system(size: 44, weight: .light))
                 .foregroundStyle(Color(red: 0.45, green: 0.7, blue: 1.0))
             Text("还没有 Muse 账号").font(.headline)
-            Text("点右上角 +，粘贴 hatch_sess 会话密钥，App 会直接调用 muse.ai 的验证接口登录。")
+            Text("点右上角 +，用 Muse 官方登录页一键登录，App 自动抓取 hatch_sess 并直接调用 muse.ai 接口验证。")
                 .font(.footnote)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white.opacity(0.6))
@@ -156,6 +156,7 @@ struct AddAccountSheet: View {
     @State private var cookie = ""
     @State private var busy = false
     @State private var errorText = ""
+    @State private var showWebLogin = false
 
     var body: some View {
         NavigationStack {
@@ -169,6 +170,33 @@ struct AddAccountSheet: View {
                                 .textInputAutocapitalization(.never)
                                 .padding(13)
                                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+                        }
+
+                        // Recommended one-tap login: official Muse page runs only to obtain hatch_sess.
+                        VStack(alignment: .leading, spacing: 9) {
+                            Button {
+                                showWebLogin = true
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "person.badge.key.fill")
+                                    Text("网页登录 Muse（自动抓取会话密钥）")
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(RoundedRectangle(cornerRadius: 14).fill(Color(red: 0.24, green: 0.5, blue: 1.0)))
+                                .foregroundStyle(.white)
+                            }
+                            Text("点上面按钮会打开 Muse 官方登录页；登录成功后 App 自动读取 hatch_sess，调用 muse.ai 的原生接口验证并保存。关闭登录页后，聊天、空间、发消息都不再用网页。")
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.5))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        HStack {
+                            Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
+                            Text("或手动粘贴").font(.caption2).foregroundStyle(.white.opacity(0.4)).fixedSize()
+                            Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
                         }
 
                         VStack(alignment: .leading, spacing: 8) {
@@ -211,7 +239,7 @@ struct AddAccountSheet: View {
                         .disabled(busy || cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         VStack(alignment: .leading, spacing: 7) {
-                            Label("全程原生接口，无网页容器", systemImage: "lock.shield")
+                            Label("仅登录使用官方网页 · 聊天走原生接口", systemImage: "lock.shield")
                                 .font(.footnote.weight(.semibold))
                                 .foregroundStyle(Color(red: 0.62, green: 0.82, blue: 1.0))
                             Text("登录会依次调用：POST /api/auth/check → GET /api/session → POST /api/hatch/token，验证通过后把账号保存到本机，离线也能打开 App 界面。")
@@ -234,6 +262,15 @@ struct AddAccountSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
+                }
+            }
+            .fullScreenCover(isPresented: $showWebLogin) {
+                MuseLoginSheet(accountName: name) { verifiedCookie, vmId in
+                    _ = store.addAccount(name: name, cookie: verifiedCookie, vmId: vmId)
+                    showWebLogin = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        dismiss()
+                    }
                 }
             }
         }

@@ -12,7 +12,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("MuseMux 3.0 原生版").font(.headline)
-                            Text("纯 SwiftUI 界面 + 原生 Muse 网关协议（Noise_XX_25519_AESGCM_SHA256 加密 WebSocket）。聊天、会话、空间直接调用 muse.ai / hatch.metaaivm.com 接口；不使用 WKWebView，不使用 DOM 注入。")
+                            Text("纯 SwiftUI 界面 + 原生 Muse 网关协议（Noise_XX_25519_AESGCM_SHA256 加密 WebSocket）。聊天、会话、空间直接调用 muse.ai / hatch.metaaivm.com 接口；仅添加账号时打开一次官方登录页读取 hatch_sess，之后全程原生协议，不使用 DOM 注入。")
                                 .font(.footnote)
                                 .foregroundStyle(.white.opacity(0.62))
                                 .fixedSize(horizontal: false, vertical: true)
