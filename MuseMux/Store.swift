@@ -268,7 +268,9 @@ final class AccountSession: ObservableObject {
         }
         if !sawFinal, errorText == nil {
             // One last read; leave what we have on screen.
-            if let gateway, let result = try? await gateway.call(http: "GET", path: "/chat/history", body: selectedThreadId.map { ["limit": 40, "session_id": $0] } ?? ["limit": 40]) {
+            var finalParams: [String: Any] = ["limit": 40]
+            if let sid = selectedThreadId { finalParams["session_id"] = sid }
+            if let result = try? await gateway.call(http: "GET", path: "/chat/history", body: finalParams) {
                 applyHistory(result, floor: baseline)
             }
         }
