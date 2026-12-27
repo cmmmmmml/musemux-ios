@@ -10,7 +10,7 @@ struct MemberChip: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle()
-                .fill(kind == "原生账号" ? Theme.accent : Theme.accent2)
+                .fill(kind == "Muse" ? Theme.accent : Theme.accent2)
                 .frame(width: 6, height: 6)
             Text(name)
                 .font(.caption.weight(.medium))
@@ -92,7 +92,7 @@ struct ThreadsView: View {
             Text("还没有群聊")
                 .font(.headline)
                 .foregroundColor(Theme.text)
-            Text("把多个原生 API 账号拉进同一个群聊，可以并行提问、按顺序接力回答，或由指挥官综合汇总。聊天记录保存在本地，离线也能看。")
+            Text("把多个 Muse 账号和 API 成员拉进同一个群聊，可以并行提问，也可以按顺序接力回答。聊天记录保存在本地，离线也能看。")
                 .font(.subheadline)
                 .foregroundColor(Theme.sub)
                 .multilineTextAlignment(.center)
@@ -115,7 +115,6 @@ struct ThreadsView: View {
 }
 
 struct ThreadRow: View {
-    @EnvironmentObject var store: AppStore
     let thread: ChatThread
 
     private var lastPreview: String {
@@ -174,7 +173,11 @@ struct ThreadRow: View {
     }
 
     private func keyLabel(_ key: String) -> String {
-        return store.memberLabel(key)
+        let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
+        if parts.count == 2 {
+            return (parts[0] == "muse" ? "Muse " : "API ") + String(parts[1].prefix(6))
+        }
+        return key
     }
 
     private func modeName(_ mode: String) -> String {
@@ -226,7 +229,7 @@ struct NewGroupSheet: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("选择成员（\(selected.count)）").font(.caption).foregroundColor(Theme.sub)
                             if allKeys.isEmpty {
-                                Text("请先到「账号」页添加并配置 API 账号")
+                                Text("请先到「账号」页添加 Muse 账号，或在「单聊」页添加 API 成员")
                                     .font(.caption)
                                     .foregroundColor(Theme.amber)
                                     .padding(12)
@@ -290,6 +293,8 @@ struct NewGroupSheet: View {
 struct DirectView: View {
     @EnvironmentObject var store: AppStore
     @State private var path: [String] = []
+    @State private var showAddAPI = false
+    @State private var showManageAPI = false
 
     private var directs: [ChatThread] {
         store.state.threads.filter { !$0.isGroup }.sorted { $0.updatedAt > $1.updatedAt }
@@ -332,6 +337,32 @@ struct DirectView: View {
             .navigationDestination(for: String.self) { id in
                 ChatScreen(threadId: id)
             }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            showAddAPI = true
+                        } label: {
+                            Label("添加 API 成员", systemImage: "plus")
+                        }
+                        Button {
+                            showManageAPI = true
+                        } label: {
+                            Label("管理 API 成员", systemImage: "slider.horizontal.3")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.title3)
+                            .foregroundColor(Theme.accent)
+                    }
+                }
+            }
+            .sheet(isPresented: $showAddAPI) {
+                AddAPIMemberSheet()
+            }
+            .sheet(isPresented: $showManageAPI) {
+                APIManageSheet()
+            }
         }
     }
 
@@ -341,8 +372,8 @@ struct DirectView: View {
                 .font(.caption)
                 .foregroundColor(Theme.sub)
                 .padding(.horizontal, 4)
-            if store.state.accounts.isEmpty {
-                Text("还没有可对话的账号，请先到「账号」页添加并配置 API 账号。")
+            if store.state.accounts.isEmpty && store.state.apiMembers.isEmpty {
+                Text("还没有可对话的成员，请先添加 Muse 账号或 API 成员。")
                     .font(.subheadline)
                     .foregroundColor(Theme.sub)
                     .padding(16)
@@ -356,23 +387,47 @@ struct DirectView: View {
                     HStack(spacing: 12) {
                         ZStack {
                             Circle().fill(Theme.accent.opacity(0.18)).frame(width: 38, height: 38)
-                            Text(String(acc.displayName.prefix(1)))
+                            Text(String(acc.alias.prefix(1)).isEmpty ? "M" : String(acc.alias.prefix(1)))
                                 .font(.headline)
                                 .foregroundColor(Theme.accent2)
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(acc.displayName)
+                            Text(acc.alias.isEmpty ? "Muse 账号" : acc.alias)
                                 .font(.headline)
                                 .foregroundColor(Theme.text)
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(acc.isConfigured ? Theme.green : Theme.amber)
-                                    .frame(width: 6, height: 6)
-                                Text(acc.isConfigured ? "原生 API · \(acc.modelDisplay)" : "未配置接口")
-                                    .font(.caption2)
-                                    .foregroundColor(acc.isConfigured ? Theme.sub : Theme.amber)
-                                    .lineLimit(1)
-                            }
+                            Text("Muse 账号 · 独立登录态")
+                                .font(.caption2)
+                                .foregroundColor(Theme.sub)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundColor(Theme.sub)
+                    }
+                    .padding(13)
+                    .cardStyle(radius: 15)
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(store.state.apiMembers) { m in
+                Button {
+                    path.append(store.startDirect(memberKey: store.memberKey(.api, m.id)))
+                } label: {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            Circle().fill(Theme.accent2.opacity(0.16)).frame(width: 38, height: 38)
+                            Image(systemName: "network")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(Theme.accent2)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(m.name.isEmpty ? "API 成员" : m.name)
+                                .font(.headline)
+                                .foregroundColor(Theme.text)
+                            Text("API · \(m.model.isEmpty ? "默认模型" : m.model)")
+                                .font(.caption2)
+                                .foregroundColor(Theme.sub)
+                                .lineLimit(1)
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
@@ -387,6 +442,147 @@ struct DirectView: View {
         }
     }
 }
+
+struct AddAPIMemberSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var baseURL = ""
+    @State private var apiKey = ""
+    @State private var model = ""
+    @State private var systemPrompt = ""
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.bg.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        apiField("显示名称", placeholder: "例如：DeepSeek / 自建 API", text: $name)
+                        apiField("Base URL", placeholder: "https://api.openai.com/v1", text: $baseURL)
+                        apiField("API Key", placeholder: "sk-…（仅保存在本机）", text: $apiKey, secure: true)
+                        apiField("模型", placeholder: "例如：gpt-4o-mini / deepseek-chat", text: $model)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("系统提示词（可选）").font(.caption).foregroundColor(Theme.sub)
+                            TextEditor(text: $systemPrompt)
+                                .frame(minHeight: 90)
+                                .padding(8)
+                                .scrollContentBackground(.hidden)
+                                .background(Theme.card2)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .foregroundColor(Theme.text)
+                        }
+                        Text("使用 OpenAI 兼容的 /chat/completions 接口；API Key 只保存在本机，不会上传或同步。")
+                            .font(.caption2)
+                            .foregroundColor(Theme.sub)
+                    }
+                    .padding(18)
+                }
+            }
+            .navigationTitle("添加 API 成员")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("保存") {
+                        var m = APIMember()
+                        m.id = UUID().uuidString
+                        m.name = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "API 成员" : name
+                        m.baseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        m.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        m.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+                        m.systemPrompt = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                        store.addAPIMember(m)
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func apiField(_ label: String, placeholder: String, text: Binding<String>, secure: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.caption).foregroundColor(Theme.sub)
+            Group {
+                if secure {
+                    SecureField(placeholder, text: text)
+                } else {
+                    TextField(placeholder, text: text)
+                }
+            }
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .padding(12)
+            .background(Theme.card2)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .foregroundColor(Theme.text)
+        }
+    }
+}
+
+struct APIManageSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.bg.ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 12) {
+                        if store.state.apiMembers.isEmpty {
+                            Text("还没有 API 成员")
+                                .font(.subheadline)
+                                .foregroundColor(Theme.sub)
+                                .padding(24)
+                        } else {
+                            ForEach(store.state.apiMembers) { m in
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(m.name).font(.headline).foregroundColor(Theme.text)
+                                        Text(m.baseURL).font(.caption2).foregroundColor(Theme.sub).lineLimit(1)
+                                        Text("模型：\(m.model.isEmpty ? "默认" : m.model)")
+                                            .font(.caption2)
+                                            .foregroundColor(Theme.sub)
+                                    }
+                                    Spacer()
+                                    Button(role: .destructive) {
+                                        store.deleteAPIMember(m)
+                                    } label: {
+                                        Text("删除")
+                                            .font(.caption.weight(.semibold))
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(Theme.red.opacity(0.16))
+                                            .foregroundColor(Theme.red)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                                .padding(14)
+                                .cardStyle(radius: 15)
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationTitle("API 成员")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
 // MARK: - Chat screen
 
 struct ChatScreen: View {
@@ -479,7 +675,7 @@ struct ChatScreen: View {
     private func quotaUsed(for key: String) -> Int? {
         guard key.hasPrefix("muse:") else { return nil }
         let id = String(key.dropFirst(5))
-        return store.state.accounts.first(where: { $0.id == id })?.quotaPercent
+        return store.state.accounts.first(where: { $0.id == id })?.quotaUsed
     }
 
     private func modeShort(_ mode: String) -> String {
@@ -526,7 +722,7 @@ struct ChatScreen: View {
                 }
             }
             if t.isGroup && t.mode != "relay" {
-                Text("所有成员都走原生流式 API 请求；标红账号额度 ≥90%")
+                Text("消息界面为原生 UI；Muse 账号通过已登录会话发送，API 成员走原生流式请求；标红账号额度 ≥90%")
                     .font(.caption2)
                     .foregroundColor(Theme.sub)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -580,7 +776,7 @@ struct MessageRow: View {
                         .font(.caption.weight(.semibold))
                         .foregroundColor(Theme.accent2)
                     if let ch = msg.channel {
-                        Text("原生 API")
+                        Text(ch == "dom" ? "Muse · DOM" : "API")
                             .font(.caption2)
                             .foregroundColor(Theme.sub)
                             .padding(.horizontal, 5)

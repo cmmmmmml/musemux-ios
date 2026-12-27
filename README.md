@@ -1,21 +1,13 @@
-# MuseMux for iOS（v2.0 全原生 API 多账号版）
+# MuseMux for iOS（v2.1 多账号登录版）
 
-纯原生 SwiftUI 多账号 AI 工作台，**不包含任何 WebView / WebKit / 网页套壳**，不连接 muse.ai。参考 [zgyi9023/musemux](https://github.com/zgyi9023/musemux) 的多账号调度思路，把每个账号做成独立配置的原生 OpenAI 兼容接口。
+非官方第三方 iOS 多账号工作台，参考 [zgyi9023/musemux](https://github.com/zgyi9023/musemux) 与「叠号」的使用方式：同时登录多个 Muse 账号，点哪个账号就用哪个号发消息。
 
-## 功能
-
-- **多账号**：每个账号独立配置 Base URL、API Key、模型、系统提示词、月 token 上限与备注；互不干扰，全部保存在本机。
-- **原生单聊**：URLSession 直连接口，SSE 流式逐字输出，接口不支持流式时自动回退普通请求。
-- **群聊调度**：把多个账号拉进同一个群聊，支持并行、接力、指挥官（全员并行后由首位成员综合汇总）三种模式，支持「续议一轮」。
-- **额度看板**：累计每个账号的 token 用量（优先读取接口返回的 usage，没有则本地估算），设置月上限后显示百分比，≥90% 标红并标记最佳额度账号，可一键重置。
-- **完全离线可用**：账号、对话历史、群聊记录、用量统计、设置全部本地持久化；离线时可查看和管理全部数据，仅发消息时需要联网访问你配置的接口。
-- **本地备份**：导出 JSON，清空本地数据。
+- **多账号独立登录**：每个账号使用独立的 `WKWebsiteDataStore(forIdentifier:)` 容器保存 Cookie / 登录态，互不串号；可随时切换。
+- **点账号即聊天**：已登录账号点进去直接进入原生聊天界面（消息列表、输入框、流式显示、删除等均为原生 SwiftUI）；只有未登录或登录过期时才显示 muse.ai 登录页，登录成功后自动切回原生聊天。
+- **群聊调度**：多个 Muse 账号 + OpenAI 兼容 API 成员进同一个群聊，支持并行、接力、指挥官（汇总）三种模式与「续议一轮」。
+- **额度看板**：读取各账号用量百分比，≥90% 标红并标记最佳额度账号，可一键刷新。
+- **离线可用**：账号、额度缓存、群聊 / 单聊历史、设置全部保存在本地；离线可查看，发消息时才联网。
 
 ## 构建
 
 GitHub Actions（macOS + XcodeGen）自动打包未签名 IPA，推送 `main` 即触发，产物在 Actions artifact 和 `dist/MuseMux.ipa`。
-
-```bash
-xcodegen generate
-xcodebuild archive -project MuseMux.xcodeproj -scheme MuseMux -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath build/MuseMux.xcarchive CODE_SIGNING_ALLOWED=NO
-```
