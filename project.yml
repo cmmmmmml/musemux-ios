@@ -13,6 +13,8 @@ targets:
       - path: MuseMux
         excludes:
           - Resources
+      - path: MuseMux/Resources
+        buildPhase: resources
     info:
       path: MuseMux/Info.plist
       properties:
