@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// One-time Muse official login page. It only serves to obtain the hatch_sess cookie;
+/// One-time Muse official login page. It only serves to obtain the signed-in muse.ai cookie set;
 /// chat / sessions / spaces never use this web view and stay on the native protocol.
 struct MuseWebLoginView: UIViewRepresentable {
     let onCookie: (String) -> Void
@@ -12,7 +12,8 @@ struct MuseWebLoginView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        // Fresh, isolated cookie jar per login so one account never leaks into another.
+        config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -32,6 +33,7 @@ struct MuseWebLoginView: UIViewRepresentable {
         var onCookie: (String) -> Void
         weak var webView: WKWebView?
         private var timer: Timer?
+        private var baselineHeader: String?
         private var lastReported = ""
         private var stopped = false
 
@@ -62,12 +64,19 @@ struct MuseWebLoginView: UIViewRepresentable {
             guard !stopped, let webView else { return }
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
                 guard let self else { return }
-                guard let c = cookies.first(where: { $0.name == "hatch_sess" }), !c.value.isEmpty else { return }
-                let value = "hatch_sess=\(c.value)"
+                let header = MuseREST.buildCookieHeader(from: cookies)
                 DispatchQueue.main.async {
-                    guard !self.stopped, value != self.lastReported else { return }
-                    self.lastReported = value
-                    self.onCookie(value)
+                    guard !self.stopped else { return }
+                    if self.baselineHeader == nil {
+                        self.baselineHeader = header
+                    }
+                    // Wait until the cookie set actually changes after the page opened
+                    // (i.e. after the user finishes signing in), and require a session cookie.
+                    guard header.contains("hatch_sess=") else { return }
+                    guard header != self.baselineHeader else { return }
+                    guard header != self.lastReported else { return }
+                    self.lastReported = header
+                    self.onCookie(header)
                 }
             }
         }
@@ -92,6 +101,7 @@ struct MuseLoginSheet: View {
     @State private var verifying = false
     @State private var errorText = ""
     @State private var lastAttempted = ""
+    @State private var retryCount = 0
 
     var body: some View {
         NavigationStack {
@@ -106,7 +116,7 @@ struct MuseLoginSheet: View {
                         if verifying {
                             HStack(spacing: 9) {
                                 ProgressView().tint(.white)
-                                Text("已拿到会话密钥，正在调用 muse.ai 接口验证…")
+                                Text("已拿到登录 Cookie，正在调用 muse.ai 接口分配实例并验证…")
                                     .font(.footnote.weight(.medium))
                                     .foregroundStyle(.white)
                             }
@@ -154,7 +164,7 @@ struct MuseLoginSheet: View {
                 await MainActor.run {
                     verifying = false
                     lastAttempted = ""
-                    errorText = "验证未通过：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)。请确认账号已登录完成，页面会自动重试。"
+                    errorText = "验证未通过：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)。若仍在登录页，请完成登录；页面 Cookie 变化后会自动重试。"
                 }
             }
         }

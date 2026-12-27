@@ -386,9 +386,29 @@ final class NoiseInitiator {
 
 // MARK: - HTTPS auth (muse.ai)
 
+struct MuseGatewayCreds {
+    let cookie: String
+    let vmId: String
+    let vmName: String
+    let gatewayUrl: String
+    let authToken: String
+    let notaryToken: String?
+}
+
 enum MuseREST {
     static let origin = "https://muse.ai"
-    static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+    static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+
+    // Never let URLSession's shared cookie jar inject or merge stale cookies.
+    private static let apiSession: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpShouldSetCookies = false
+        c.httpCookieStorage = nil
+        c.httpCookieAcceptPolicy = .never
+        c.timeoutIntervalForRequest = 25
+        c.timeoutIntervalForResource = 45
+        return URLSession(configuration: c)
+    }()
 
     static func normalizeCookie(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -396,22 +416,54 @@ enum MuseREST {
         if s.lowercased().hasPrefix("cookie:") {
             s = String(s.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if s.contains("hatch_sess=") { return s }
-        // A bare hatch_sess value is accepted as well.
+        if s.contains("=") { return s }
         if !s.isEmpty { return "hatch_sess=\(s)" }
         return ""
     }
 
-    static func headers(cookie: String, accessToken: String? = nil, json: Bool = true) -> [String: String] {
+    /// Build a Cookie header from every muse.ai cookie held by WKWebView.
+    /// Muse's edge checks the full signed-in cookie set, not just hatch_sess.
+    static func buildCookieHeader(from cookies: [HTTPCookie]) -> String {
+        let relevant = cookies.filter { c in
+            guard !c.name.isEmpty else { return false }
+            let d = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            return d == "muse.ai" || d.hasSuffix(".muse.ai")
+        }
+        var byName: [String: HTTPCookie] = [:]
+        for c in relevant {
+            if let old = byName[c.name] {
+                let oldExp = old.expiresDate ?? Date.distantFuture
+                let newExp = c.expiresDate ?? Date.distantFuture
+                let oldBroad = old.domain.hasPrefix(".")
+                let newBroad = c.domain.hasPrefix(".")
+                if (newBroad && !oldBroad) || (newBroad == oldBroad && newExp >= oldExp) {
+                    byName[c.name] = c
+                }
+            } else {
+                byName[c.name] = c
+            }
+        }
+        return byName.keys.sorted().compactMap { k in
+            byName[k].map { "\($0.name)=\($0.value)" }
+        }.joined(separator: "; ")
+    }
+
+    static func headers(cookie: String, accessToken: String? = nil) -> [String: String] {
         var h: [String: String] = [
             "User-Agent": userAgent,
             "Referer": "https://muse.ai/",
             "Origin": "https://muse.ai",
-            "Accept": "application/json, text/plain, */*",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
             "Cookie": cookie,
+            "sec-ch-ua": "\"Chromium\";v=\"136\", \"Google Chrome\";v=\"136\", \"Not.A/Brand\";v=\"99\"",
+            "sec-ch-ua-mobile": "?0",
+            "sec-ch-ua-platform": "\"macOS\"",
+            "sec-fetch-site": "same-origin",
+            "sec-fetch-mode": "cors",
+            "sec-fetch-dest": "empty",
         ]
-        if json { h["Content-Type"] = "application/json" }
-        if let accessToken { h["Authorization"] = "Bearer \(accessToken)" }
+        if let accessToken, !accessToken.isEmpty { h["Authorization"] = "Bearer \(accessToken)" }
         return h
     }
 
@@ -421,7 +473,7 @@ enum MuseREST {
         req.timeoutInterval = 25
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         if let body { req.httpBody = body }
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await apiSession.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return (status, data)
     }
@@ -430,75 +482,133 @@ enum MuseREST {
         (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
-    /// POST /api/auth/check -> short-lived access token
-    static func accessToken(cookie rawCookie: String) async throws -> String {
-        let cookie = normalizeCookie(rawCookie)
-        guard !cookie.isEmpty else { throw MuseError.auth("缺少 Muse 会话密钥") }
-        let url = URL(string: origin + "/api/auth/check")!
-        let (status, data) = try await request(url, method: "POST", headers: headers(cookie: cookie), body: Data("{}".utf8))
+    private static func postJSON(_ path: String, cookie: String, body: [String: Any]) async throws -> (Int, Data) {
+        guard let url = URL(string: origin + path) else { throw MuseError.message("无效接口地址") }
+        let data = try JSONSerialization.data(withJSONObject: body, options: [])
+        return try await request(url, method: "POST", headers: headers(cookie: cookie), body: data)
+    }
+
+    private static func authCheck(cookie: String) async throws {
+        let (status, data) = try await postJSON("/api/auth/check", cookie: cookie, body: [:])
         let obj = jsonObject(data)
-        if status == 401 || status == 403 { throw MuseError.auth("Muse 登录已过期或会话密钥无效") }
-        if let token = obj["access_token"] as? String, !token.isEmpty { return token }
-        if (obj["ok"] as? Bool) == true {
-            // Older responses may only return ok; fetch token from cookie-backed endpoint again.
-            throw MuseError.auth("Muse 未返回 access_token（会话可能未登录）")
+        if status == 401 || status == 403 {
+            let text = String(data: data, encoding: .utf8) ?? ""
+            if status == 403 && text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") {
+                throw MuseError.auth("Muse 站点风控拦截了验证请求(403)，请切换网络后重试")
+            }
+            throw MuseError.auth("Muse 登录已失效，请重新登录")
         }
+        if let ok = obj["ok"] as? Bool {
+            if ok { return }
+            throw MuseError.auth("Muse 会话未登录")
+        }
+        if let token = obj["access_token"] as? String, !token.isEmpty { return }
         throw MuseError.auth("Muse 登录验证失败（HTTP \(status)）")
     }
 
-    /// GET /api/session -> personal VM id
-    static func vmId(cookie rawCookie: String) async throws -> String {
+    /// Current Muse flow: auth/check -> wake -> lease-vm (standard/hatch_vm) -> hatch/token (+ notary token).
+    static func gatewayCreds(cookie rawCookie: String) async throws -> MuseGatewayCreds {
         let cookie = normalizeCookie(rawCookie)
-        let url = URL(string: origin + "/api/session")!
-        let (status, data) = try await request(url, method: "GET", headers: headers(cookie: cookie, json: false), body: nil)
-        let obj = jsonObject(data)
-        if status == 401 || status == 403 { throw MuseError.auth("Muse 会话未登录") }
-        if let vm = obj["vm_id"] as? String, !vm.isEmpty { return vm }
-        if let issue = obj["vm_resolution_issue"] as? [String: Any] {
-            throw MuseError.message("Muse 个人实例暂不可用：\(issue["kind"] as? String ?? "unknown")")
+        guard !cookie.isEmpty else { throw MuseError.auth("缺少 Muse 会话密钥") }
+        try await authCheck(cookie: cookie)
+
+        var lease: (vmId: String, vmName: String, gatewayUrl: String)?
+        var lastMessage = ""
+        let deadline = Date().addingTimeInterval(38)
+        var round = 0
+        while Date() < deadline && lease == nil {
+            if round % 3 == 0 {
+                _ = try? await postJSON("/api/hatch/vm/wake", cookie: cookie, body: ["retry_count": round])
+            }
+            for vmType in ["standard", "hatch_vm"] {
+                if Date() >= deadline { break }
+                let (status, data) = try await postJSON("/api/hatch/lease-vm", cookie: cookie, body: ["vmType": vmType])
+                if status == 401 || status == 403 {
+                    throw MuseError.auth("Muse 登录已失效，请重新登录")
+                }
+                if (200..<300).contains(status) {
+                    let obj = jsonObject(data)
+                    let state = (obj["status"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let gw = obj["gatewayUrl"] as? String ?? ""
+                    let vmNameRaw = obj["vmName"] as? String ?? ""
+                    let vmIdRaw = obj["vmId"] as? String ?? ""
+                    let vmId = vmIdRaw.isEmpty ? vmNameRaw : vmIdRaw
+                    let vmName = vmNameRaw.isEmpty ? vmId : vmNameRaw
+                    if state.lowercased() == "assigned", !gw.isEmpty, !vmId.isEmpty {
+                        lease = (vmId: vmId, vmName: vmName, gatewayUrl: gw)
+                        break
+                    }
+                    let fatal: Set<String> = ["error", "failed", "disconnected", "suspended", "banned", "denied", "disabled"]
+                    if fatal.contains(state.lowercased()) {
+                        throw MuseError.auth("Muse 实例状态异常：\(state)")
+                    }
+                    if !state.isEmpty { lastMessage = "Muse 实例状态：\(state)" }
+                } else if [429, 502, 503, 504].contains(status) {
+                    lastMessage = "Muse 实例暂时不可用（HTTP \(status)）"
+                } else {
+                    lastMessage = "Muse 实例分配失败（HTTP \(status)）"
+                }
+            }
+            if lease == nil && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                round += 1
+            }
         }
-        throw MuseError.auth("无法获取 Muse 实例 ID（HTTP \(status)）")
+        guard let lease else {
+            throw MuseError.auth(lastMessage.isEmpty ? "Muse 实例暂未分配，请稍后再试" : lastMessage)
+        }
+
+        let (tokenStatus, tokenData) = try await postJSON(
+            "/api/hatch/token",
+            cookie: cookie,
+            body: ["vmAddress": lease.gatewayUrl, "vmName": lease.vmName]
+        )
+        if tokenStatus == 401 || tokenStatus == 403 {
+            throw MuseError.auth("Muse 登录已失效，请重新登录")
+        }
+        guard (200..<300).contains(tokenStatus) else {
+            throw MuseError.auth("Muse 网关令牌获取失败（HTTP \(tokenStatus)）")
+        }
+        let tokenObj = jsonObject(tokenData)
+        guard let authToken = tokenObj["token"] as? String, !authToken.isEmpty else {
+            throw MuseError.auth("Muse 未返回网关令牌")
+        }
+        var notary = tokenObj["notary_token"] as? String
+        if notary == nil || notary?.isEmpty == true {
+            if let nres = try? await postJSON("/api/hatch/noise-notary-token", cookie: cookie, body: ["vmName": lease.vmName]) {
+                let nobj = jsonObject(nres.1)
+                notary = (nobj["notaryToken"] as? String) ?? (nobj["notary_token"] as? String)
+            }
+        }
+        if let nt = notary, nt.hasPrefix("delegation.") {
+            throw MuseError.auth("此账号使用的是机密 VM，需要网页端证明，暂不支持原生协议连接")
+        }
+        return MuseGatewayCreds(
+            cookie: cookie,
+            vmId: lease.vmId,
+            vmName: lease.vmName,
+            gatewayUrl: lease.gatewayUrl,
+            authToken: authToken,
+            notaryToken: notary
+        )
     }
 
-    /// POST /api/hatch/token -> gateway token
-    static func hatchToken(cookie rawCookie: String, accessToken: String, vmId: String) async throws -> String {
+    static func wake(cookie rawCookie: String) async {
         let cookie = normalizeCookie(rawCookie)
-        let url = URL(string: origin + "/api/hatch/token")!
-        let body = try JSONSerialization.data(withJSONObject: [
-            "vmAddress": "wss://\(vmId).metaaivm.com/",
-            "vmName": vmId
-        ])
-        let (status, data) = try await request(url, method: "POST", headers: headers(cookie: cookie, accessToken: accessToken), body: body)
-        let obj = jsonObject(data)
-        if status == 401 || status == 403 { throw MuseError.auth("Muse 登录已过期") }
-        if let token = obj["token"] as? String, !token.isEmpty { return token }
-        throw MuseError.auth("Muse 网关令牌获取失败（HTTP \(status)）")
+        _ = try? await postJSON("/api/hatch/vm/wake", cookie: cookie, body: ["retry_count": 0])
     }
 
-    static func wake(cookie rawCookie: String, accessToken: String, vmId: String) async {
-        let cookie = normalizeCookie(rawCookie)
-        guard let url = URL(string: origin + "/api/hatch/vm/wake") else { return }
-        let body = try? JSONSerialization.data(withJSONObject: ["vm_id": vmId, "retry_count": 0])
-        _ = try? await request(url, method: "POST", headers: headers(cookie: cookie, accessToken: accessToken), body: body)
-    }
-
-    /// Full native login check: verifies cookie, VM and gateway token directly against Muse.
+    /// Full native login check: auth/check + lease-vm + hatch/token directly against Muse.
     static func validate(cookie rawCookie: String) async throws -> (cookie: String, vmId: String) {
-        let cookie = normalizeCookie(rawCookie)
-        let access = try await accessToken(cookie: cookie)
-        let vm = try await vmId(cookie: cookie)
-        _ = try await hatchToken(cookie: cookie, accessToken: access, vmId: vm)
-        return (cookie, vm)
+        let creds = try await gatewayCreds(cookie: rawCookie)
+        return (creds.cookie, creds.vmId)
     }
 }
 
 // MARK: - Native Muse gateway (Noise WebSocket, direct API)
 
 actor MuseGateway {
-    private let cookie: String
-    private let vmId: String
-    private var accessToken: String
-    private var hatchTokenValue: String
+    private var creds: MuseGatewayCreds
     private var urlSession: URLSession?
     private var ws: URLSessionWebSocketTask?
     private var sendCipher: NoiseCipherState?
@@ -506,21 +616,13 @@ actor MuseGateway {
     private var nextStreamId: Int = 1
     private var chunkBuffers: [UInt64: [Int: Data]] = [:]
 
-    private init(cookie: String, vmId: String, accessToken: String, hatchToken: String) {
-        self.cookie = cookie
-        self.vmId = vmId
-        self.accessToken = accessToken
-        self.hatchTokenValue = hatchToken
+    private init(creds: MuseGatewayCreds) {
+        self.creds = creds
     }
 
-
     static func connect(cookie rawCookie: String) async throws -> MuseGateway {
-        let cookie = MuseREST.normalizeCookie(rawCookie)
-        guard !cookie.isEmpty else { throw MuseError.auth("缺少 Muse 会话密钥") }
-        let access = try await MuseREST.accessToken(cookie: cookie)
-        let vm = try await MuseREST.vmId(cookie: cookie)
-        let token = try await MuseREST.hatchToken(cookie: cookie, accessToken: access, vmId: vm)
-        let gw = MuseGateway(cookie: cookie, vmId: vm, accessToken: access, hatchToken: token)
+        let creds = try await MuseREST.gatewayCreds(cookie: rawCookie)
+        let gw = MuseGateway(creds: creds)
         try await gw.openWithRetry()
         return gw
     }
@@ -533,8 +635,11 @@ actor MuseGateway {
                 return
             } catch {
                 lastError = error
-                await MuseREST.wake(cookie: cookie, accessToken: accessToken, vmId: vmId)
                 if attempt < 2 {
+                    await MuseREST.wake(cookie: creds.cookie)
+                    if let fresh = try? await MuseREST.gatewayCreds(cookie: creds.cookie) {
+                        creds = fresh
+                    }
                     try? await Task.sleep(nanoseconds: UInt64(1_200_000_000 * (attempt + 1)))
                 }
             }
@@ -542,16 +647,42 @@ actor MuseGateway {
         throw lastError
     }
 
+    private static func noiseURL(_ creds: MuseGatewayCreds) -> URL? {
+        var raw = creds.gatewayUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.hasPrefix("https://") { raw = "wss://" + String(raw.dropFirst(8)) }
+        else if raw.hasPrefix("http://") { raw = "ws://" + String(raw.dropFirst(7)) }
+        else if !raw.contains("://") {
+            raw = raw.contains(".") ? ("wss://" + raw) : "wss://hatch.metaaivm.com/v1/noise"
+        }
+        if raw.isEmpty || !raw.contains(".") { raw = "wss://hatch.metaaivm.com/v1/noise" }
+        guard var comps = URLComponents(string: raw) else { return nil }
+        let host = (comps.host ?? "").lowercased()
+        if host.isEmpty { return nil }
+        let isPublic = host == "hatch.metaaivm.com" || host.hasSuffix(".metaaivm.com") || host.hasSuffix(".muse.ai") || host.hasSuffix(".meta.ai")
+        if isPublic && !comps.path.hasSuffix("/v1/noise") {
+            comps.path = "/v1/noise"
+        }
+        var items = [
+            URLQueryItem(name: "vm_id", value: creds.vmId),
+            URLQueryItem(name: "auth_token", value: creds.authToken),
+            URLQueryItem(name: "app_id", value: "hatch-web"),
+            URLQueryItem(name: "request_id", value: UUID().uuidString.lowercased()),
+        ]
+        if let nt = creds.notaryToken, !nt.isEmpty {
+            items.append(URLQueryItem(name: "notary_token", value: nt))
+        }
+        comps.queryItems = items
+        return comps.url
+    }
+
     private func openOnce() async throws {
         closeCurrent()
-        let encodedToken = hatchTokenValue.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? hatchTokenValue
-        let encodedVM = vmId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? vmId
-        guard let url = URL(string: "wss://hatch.metaaivm.com/v1/noise?vm_id=\(encodedVM)&auth_token=\(encodedToken)&app_id=hatch-web") else {
-            throw MuseError.message("网关地址无效")
-        }
+        guard let url = Self.noiseURL(creds) else { throw MuseError.message("网关地址无效") }
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 30
         cfg.waitsForConnectivity = false
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieStorage = nil
         let session = URLSession(configuration: cfg)
         var req = URLRequest(url: url)
         req.timeoutInterval = 25
@@ -619,7 +750,6 @@ actor MuseGateway {
     }
 
     private func sendServiceFrame(streamId: Int, service: Int, request: Data) async throws {
-        // NoiseTransportFrame payload limit: split before the 60 KB Noise message cap.
         let maxChunk = 55_000
         let total = max(1, (request.count + maxChunk - 1) / maxChunk)
         let chunkId = UInt64.random(in: 1..<UInt64.max)
@@ -659,7 +789,6 @@ actor MuseGateway {
                     continue
                 }
             }
-            // ServiceResponse { payload = 1 (ServiceFrame) }
             var outer = PBReader(payload)
             var frameData: Data?
             while let (field, wire) = try outer.nextField() {
@@ -721,8 +850,8 @@ actor MuseGateway {
             if let body {
                 for (k, v) in body {
                     if let s = v as? String { merged[k] = s }
-                    else if let n = v as? NSNumber { merged[k] = n.stringValue }
                     else if let b = v as? Bool { merged[k] = b ? "true" : "false" }
+                    else if let n = v as? NSNumber { merged[k] = n.stringValue }
                     else { merged[k] = String(describing: v) }
                 }
             }
@@ -748,8 +877,7 @@ actor MuseGateway {
             }
             if let resp = sf.response {
                 status = resp.status
-                if 200..<300 ~= resp.status { collected.append(resp.body) }
-                else { collected.append(resp.body) }
+                collected.append(resp.body)
                 done = resp.endBody
             } else if let chunk = sf.bodyChunk {
                 collected.append(chunk.data)
@@ -769,7 +897,7 @@ actor MuseGateway {
         return obj
     }
 
-    /// Fire-and-forget subscription (chat/stream). The stream id is reserved; its frames are ignored by unary calls.
+    /// Fire-and-forget subscription (chat/stream).
     func openStreamCall(path: String, body: [String: Any], service: Int = 0) async throws {
         if ws == nil { try await openWithRetry() }
         let sid = nextStreamId
@@ -779,7 +907,6 @@ actor MuseGateway {
     }
 
     func close() async {
-        ws?.cancel(with: .normalClosure, reason: nil)
         closeCurrent()
     }
 }
