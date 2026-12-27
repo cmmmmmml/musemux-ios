@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Small shared components
 
@@ -769,6 +770,17 @@ struct MessageRow: View {
     private var isUser: Bool { msg.role == "user" }
 
     var body: some View {
+        content
+            .contextMenu {
+                Button {
+                    UIPasteboard.general.string = msg.text
+                } label: {
+                    Label("复制文本", systemImage: "doc.on.doc")
+                }
+            }
+    }
+
+    private var content: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
             if !isUser {
                 HStack(spacing: 6) {

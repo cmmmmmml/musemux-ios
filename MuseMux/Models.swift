@@ -55,6 +55,9 @@ struct AppSettings: Codable, Equatable {
     var autoApprove: Bool = false
     var preferAlways: Bool = true
     var allowAllTools: Bool = false
+    var webdavURL: String? = nil
+    var webdavUser: String? = nil
+    var webdavPassword: String? = nil
 }
 
 struct AppState: Codable {

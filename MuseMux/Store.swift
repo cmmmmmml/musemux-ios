@@ -174,6 +174,86 @@ final class AppStore: ObservableObject {
         scheduleSave()
     }
 
+    // MARK: - Backup import / WebDAV sync
+
+    func importJSON(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let data = text.data(using: .utf8) else { return "内容为空" }
+        guard let decoded = try? JSONDecoder().decode(AppState.self, from: data) else {
+            return "不是有效的 MuseMux 备份 JSON"
+        }
+        for c in containers.values { c.webView.stopLoading() }
+        containers.removeAll()
+        state = decoded
+        saveNow()
+        return nil
+    }
+
+    private func webdavFileURL() -> URL? {
+        guard var s = state.settings.webdavURL?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
+        while s.hasSuffix("/") { s.removeLast() }
+        if s.hasSuffix(".json") { return URL(string: s) }
+        return URL(string: s + "/MuseMux-backup.json")
+    }
+
+    private func webdavRequest(url: URL, method: String, body: Data? = nil) -> URLRequest {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 30
+        let user = state.settings.webdavUser?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let pass = state.settings.webdavPassword ?? ""
+        if !user.isEmpty || !pass.isEmpty {
+            let token = Data("\(user):\(pass)".utf8).base64EncodedString()
+            req.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")
+        }
+        if let body = body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return req
+    }
+
+    func uploadWebDAV() async -> String {
+        guard let url = webdavFileURL() else { return "请先填写 WebDAV 地址" }
+        guard let data = exportJSONString().data(using: .utf8) else { return "导出失败" }
+        let req = webdavRequest(url: url, method: "PUT", body: data)
+        do {
+            let (respData, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { return "WebDAV 无响应" }
+            if (200..<300).contains(http.statusCode) {
+                return "已上传到 WebDAV（\(fmtTime(Date().timeIntervalSince1970))）"
+            }
+            let body = String(data: respData, encoding: .utf8) ?? ""
+            return "上传失败 HTTP \(http.statusCode)：\(body.prefix(120))"
+        } catch {
+            return "上传失败：\(error.localizedDescription)"
+        }
+    }
+
+    func downloadWebDAV() async -> String {
+        guard let url = webdavFileURL() else { return "请先填写 WebDAV 地址" }
+        let req = webdavRequest(url: url, method: "GET")
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { return "WebDAV 无响应" }
+            if http.statusCode == 404 { return "云端没有备份文件，请先上传一次" }
+            if !(200..<300).contains(http.statusCode) {
+                let body = String(data: data, encoding: .utf8) ?? ""
+                return "下载失败 HTTP \(http.statusCode)：\(body.prefix(120))"
+            }
+            guard let decoded = try? JSONDecoder().decode(AppState.self, from: data) else {
+                return "云端文件不是有效的备份 JSON"
+            }
+            for c in containers.values { c.webView.stopLoading() }
+            containers.removeAll()
+            state = decoded
+            saveNow()
+            return "已从 WebDAV 恢复：\(state.accounts.count) 个账号、\(state.threads.count) 个对话"
+        } catch {
+            return "下载失败：\(error.localizedDescription)"
+        }
+    }
+
     // MARK: - Settings
 
     func settingsChanged() {
@@ -412,7 +492,9 @@ final class AppStore: ObservableObject {
                 throw StoreError("账号不存在或已删除")
             }
             let c = container(for: acc)
-            return try await c.dispatchPrompt(prompt)
+            let reply = try await c.dispatchPrompt(prompt)
+            c.scanQuota()
+            return reply
         }
         if key.hasPrefix("api:") {
             let id = String(key.dropFirst(4))
