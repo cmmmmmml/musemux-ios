@@ -655,12 +655,23 @@ actor MuseGateway {
             raw = raw.contains(".") ? ("wss://" + raw) : "wss://hatch.metaaivm.com/v1/noise"
         }
         if raw.isEmpty || !raw.contains(".") { raw = "wss://hatch.metaaivm.com/v1/noise" }
-        guard var comps = URLComponents(string: raw) else { return nil }
-        let host = (comps.host ?? "").lowercased()
-        if host.isEmpty { return nil }
-        let isPublic = host == "hatch.metaaivm.com" || host.hasSuffix(".metaaivm.com") || host.hasSuffix(".muse.ai") || host.hasSuffix(".meta.ai")
-        if isPublic && !comps.path.hasSuffix("/v1/noise") {
-            comps.path = "/v1/noise"
+        let defaultURL = "wss://hatch.metaaivm.com/v1/noise"
+        var comps: URLComponents
+        if let parsed = URLComponents(string: raw), let host = parsed.host?.lowercased(), !host.isEmpty {
+            let isPublic = host == "hatch.metaaivm.com" || host.hasSuffix(".metaaivm.com") || host.hasSuffix(".muse.ai") || host.hasSuffix(".meta.ai")
+            // The lease-vm endpoint may hand out an internal-only hostname.
+            // It is not resolvable from a phone, so fall back to Muse's public Noise gateway.
+            if isPublic {
+                comps = parsed
+                comps.scheme = "wss"
+                comps.path = "/v1/noise"
+                comps.queryItems = nil
+                comps.fragment = nil
+            } else {
+                comps = URLComponents(string: defaultURL)!
+            }
+        } else {
+            comps = URLComponents(string: defaultURL)!
         }
         var items = [
             URLQueryItem(name: "vm_id", value: creds.vmId),
